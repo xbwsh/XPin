@@ -1,6 +1,31 @@
 use crate::{Act, Overlay, XPin, controls::*, data::*, model::*, theme::*};
 use gpui::{prelude::*, *};
 
+fn reading_time(s: &Session, p: &Sample) -> chrono::DateTime<chrono::Local> {
+    p.utc_ms
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|v| v.with_timezone(&chrono::Local))
+        .unwrap_or_else(|| s.stamp + chrono::Duration::seconds(p.time as i64))
+}
+fn battery_state(s: &Session, p: &Sample) -> &'static str {
+    if p.battery.is_none() {
+        return "缺测";
+    }
+    if s.is_demo() {
+        return if p.battery == Some(100.) {
+            "已充满"
+        } else {
+            "充电中"
+        };
+    }
+    match p.note.split('·').next().unwrap_or("").trim() {
+        "放电中" => "放电中",
+        "外接供电" => "外接供电",
+        "已充满" => "已充满",
+        "充电中" => "充电中",
+        _ => "已记录",
+    }
+}
 impl XPin {
     pub fn charging(&self, src: Source, cx: &mut Context<Self>) -> Div {
         let d = self.desk();
@@ -24,6 +49,8 @@ impl XPin {
                             .child(chip(
                                 if archived {
                                     "历史记录"
+                                } else if d.devices.iter().any(|s| s.pending()) {
+                                    "处理中"
                                 } else if d.live() > 0 {
                                     "测试中"
                                 } else {
@@ -51,17 +78,18 @@ impl XPin {
                                     format!(
                                         "{}  ·  {}",
                                         s.stamp.format("%Y/%m/%d  %H:%M"),
-                                        if s.imported {
-                                            "只读副本"
-                                        } else {
-                                            "演示数据"
-                                        }
+                                        s.source_label()
                                     )
                                 } else {
                                     format!(
-                                        "{}  ·  监控 {} 台设备  ·  演示数据",
+                                        "{}  ·  已连接 {} 台设备{}",
                                         s.link(),
-                                        d.connected()
+                                        d.connected(),
+                                        if s.is_demo() {
+                                            "  ·  演示数据"
+                                        } else {
+                                            ""
+                                        }
                                     )
                                 },
                                 12.,
@@ -154,7 +182,11 @@ impl XPin {
                         if s.imported {
                             s.platform.clone()
                         } else {
-                            format!("{}  ·  {}", s.platform, s.link())
+                            let mut info = format!("{}  ·  {}", s.os, s.link());
+                            if let Some(c) = l.rows.last().and_then(|p| p.temp) {
+                                info.push_str(&format!("  ·  {c:.1} °C"));
+                            }
+                            info
                         },
                         12.,
                         t.muted,
@@ -189,20 +221,15 @@ impl XPin {
                     .items_end()
                     .gap(px(2.))
                     .child(strong(
-                        if s.imported || s.state != State::Running {
-                            "电量"
-                        } else if pct == "100" {
-                            "已充满"
-                        } else {
-                            "充电中"
-                        },
+                        l.rows.last().map_or("电量", |p| battery_state(s, p)),
                         13.,
                         t.green,
                     ))
                     .child(text(
-                        (s.stamp + chrono::Duration::seconds(l.end() as i64))
-                            .format("%H:%M:%S")
-                            .to_string(),
+                        l.rows.last().map_or_else(
+                            || "—".into(),
+                            |p| reading_time(s, p).format("%H:%M:%S").to_string(),
+                        ),
                         12.,
                         t.muted,
                     )),
@@ -213,6 +240,13 @@ impl XPin {
             .gap(px(17.))
             .p(px(19.))
             .child(header)
+            .when(
+                !s.is_demo()
+                    && !s.status.is_empty()
+                    && (s.status.contains('·')
+                        || l.rows.last().is_none_or(|p| p.battery.is_none())),
+                |v| v.child(text(s.status.clone(), 12., t.amber).truncate()),
+            )
             .child(rule(t.line));
         if s.meter || stats.power.n > 0 {
             let mut meters = row().gap(px(if narrow { 6. } else { 16. }));
@@ -223,7 +257,7 @@ impl XPin {
                 ("电流", current(Metric::Amps), "A", t.text),
                 (
                     "平均功率",
-                    Metric::Power.format(stats.power.average()),
+                    Metric::Power.format(stats.average_watts()),
                     "W",
                     t.blue,
                 ),
@@ -321,7 +355,7 @@ impl XPin {
                     .child(text("状态", 12., t.muted)),
             );
         for p in l.rows.iter().rev().take(count) {
-            let dt = s.stamp + chrono::Duration::seconds(p.time as i64);
+            let dt = reading_time(s, p);
             rows = rows.child(
                 row()
                     .h(px(25.))
@@ -332,19 +366,7 @@ impl XPin {
                         13.,
                         t.text,
                     ))
-                    .child(text(
-                        if p.battery.is_none() {
-                            "缺测"
-                        } else if p.battery == Some(100.) {
-                            "已充满"
-                        } else if s.imported {
-                            "已记录"
-                        } else {
-                            "充电中"
-                        },
-                        12.,
-                        t.green,
-                    )),
+                    .child(text(battery_state(s, p), 12., t.green)),
             );
         }
         card = card
@@ -356,6 +378,15 @@ impl XPin {
             .child(text(
                 if l.selection.is_some() {
                     format!("已选 {} 条采样", stats.n)
+                } else if !s.meter && stats.power.n == 0 {
+                    if archived {
+                        format!("{} 条读数 · 未采集输入功率", stats.n)
+                    } else {
+                        format!(
+                            "{} 条读数 · 绑定 POWER-Z 后可记录输入功率、电压和电流",
+                            stats.n
+                        )
+                    }
                 } else {
                     format!("{} 条读数 · 拖动框选后可剪辑电量和功率曲线", stats.n)
                 },

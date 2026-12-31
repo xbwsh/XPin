@@ -1,7 +1,7 @@
-//! Two workspaces sharing one view model. Simulated ticks enter through the
-//! same timeline as imported observations. No device or network access.
+//! Application state shared by both products. Only explicit demo workspaces tick.
 use crate::data::*;
 use chrono::{DateTime, Duration, Local};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -64,6 +64,23 @@ pub const OPTIONAL: [Metric; 6] = [
     Metric::P99,
 ];
 
+/// Transport identifiers are ephemeral. Only the journal's measurements and
+/// display metadata survive the end of a recording.
+#[derive(Clone, Default)]
+pub struct Probe {
+    pub key: String,
+    pub usb: bool,
+    pub wifi: bool,
+    pub run: u64,
+    pub pending: u64,
+    pub last_seconds: f64,
+    pub sequence: usize,
+    pub layer: String,
+    pub meter: String,
+    pub meter_name: String,
+    pub recorder: bool,
+}
+
 #[derive(Clone)]
 pub struct Session {
     pub mode: Mode,
@@ -80,6 +97,9 @@ pub struct Session {
     pub extra: Vec<Metric>,
     pub exported: bool,
     pub imported: bool,
+    pub probe: Option<Probe>,
+    pub path: Option<PathBuf>,
+    pub status: String,
     pub meter: bool,
     pub level_chart: bool,
     pub visible: bool,
@@ -90,16 +110,15 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(mode: Mode, phone: usize) -> Self {
-        let (name, platform, os) = PHONES[phone];
+    pub fn blank(mode: Mode) -> Self {
         Self {
             mode,
-            device: name.into(),
-            platform: platform.into(),
-            os: os.into(),
-            wireless: phone != 1 || mode == Mode::Charge,
-            app: APPS[0].0.into(),
-            package: APPS[0].1.into(),
+            device: String::new(),
+            platform: String::new(),
+            os: String::new(),
+            wireless: false,
+            app: String::new(),
+            package: String::new(),
             layer: 0,
             state: State::Ready,
             stamp: Local::now(),
@@ -107,13 +126,48 @@ impl Session {
             extra: vec![],
             imported: false,
             exported: false,
+            probe: None,
+            path: None,
+            status: String::new(),
+            meter: false,
+            level_chart: mode == Mode::Charge,
+            visible: true,
+            connected: false,
+            seed: 0,
+            seq: 0,
+            segment: 0,
+        }
+    }
+    pub fn new(mode: Mode, phone: usize) -> Self {
+        let (name, platform, os) = PHONES[phone];
+        Self {
+            device: name.into(),
+            platform: platform.into(),
+            os: os.into(),
+            wireless: phone != 1 || mode == Mode::Charge,
+            app: APPS[0].0.into(),
+            package: APPS[0].1.into(),
             meter: mode == Mode::Charge,
             level_chart: false,
             visible: phone < 2,
             connected: phone < 2,
             seed: phone as u32,
-            seq: 0,
-            segment: 0,
+            ..Self::blank(mode)
+        }
+    }
+    pub fn is_demo(&self) -> bool {
+        !self.imported && self.probe.is_none() && self.path.is_none()
+    }
+    pub fn pending(&self) -> bool {
+        self.probe.as_ref().is_some_and(|p| p.pending != 0)
+    }
+    pub fn source_label(&self) -> &'static str {
+        if self.is_demo() {
+            "演示数据"
+        } else if self.imported {
+            "本地记录"
+        } else {
+            "实测数据"
         }
     }
     pub fn choose_app(&mut self, n: usize) {
@@ -129,7 +183,10 @@ impl Session {
         self.state = state;
         self
     }
-    pub fn tick(&mut self) {
+    fn tick(&mut self) {
+        if !self.is_demo() {
+            return;
+        }
         let mut s = if self.mode == Mode::Perf {
             perf_sample(self.seq, self.seed)
         } else {
@@ -144,6 +201,8 @@ impl Session {
         let dual = self.line.dual;
         self.line = Timeline::default();
         self.line.dual = dual;
+        self.status.clear();
+        self.path = None;
         self.seq = 0;
         self.segment = 0;
         self.stamp = Local::now();
@@ -153,6 +212,9 @@ impl Session {
         }
     }
     pub fn toggle_pause(&mut self) {
+        if !self.is_demo() {
+            return;
+        }
         match self.state {
             State::Paused => {
                 self.segment += 1;
@@ -168,7 +230,7 @@ impl Session {
         }
     }
     pub fn title(&self) -> &str {
-        if self.mode == Mode::Perf {
+        if self.mode == Mode::Perf && !self.app.is_empty() {
             &self.app
         } else {
             &self.device
@@ -249,10 +311,17 @@ impl Desk {
                 s
             })
             .collect();
+        let mut desk = Self::empty(mode);
+        desk.devices = devices;
+        desk.records = records;
+        desk.compare.items = vec![0, 1];
+        desk
+    }
+    pub fn empty(mode: Mode) -> Self {
         Self {
             mode,
-            devices,
-            records,
+            devices: Vec::new(),
+            records: Vec::new(),
             page: Page::Devices,
             device: 0,
             record: 0,
@@ -261,8 +330,12 @@ impl Desk {
             known: true,
             filter: 0,
             compare: Comparison {
-                items: vec![0, 1],
-                metric: if perf { Metric::Fps } else { Metric::Power },
+                items: Vec::new(),
+                metric: if mode == Mode::Perf {
+                    Metric::Fps
+                } else {
+                    Metric::Power
+                },
                 hover: None,
                 selection: None,
                 zoom: None,
@@ -309,6 +382,7 @@ impl Desk {
     }
     pub fn add_record(&mut self, mut s: Session) {
         s.state = State::History;
+        s.probe = None;
         s.line.hover = None;
         s.line.set_selection(None);
         s.line.zoom = None;

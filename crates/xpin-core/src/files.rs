@@ -1,5 +1,4 @@
-//! File actions are deliberately isolated from the installed clients. No discovery
-//! on startup, and neither the journal nor its edit sidecar is ever opened for writing.
+//! Read-only import of Windows journals and sidecars. Exports use a new file.
 use crate::{
     data::*,
     model::{Session, State},
@@ -13,6 +12,47 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
 };
+
+/// Local journals owned by the new app only. Limit eager replay so long tests
+/// cannot make launching the desktop unbounded. Older files still open via Ctrl+O.
+pub fn sessions_dir() -> Option<PathBuf> {
+    std::env::var_os("XPIN_DATA_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("XPin")))
+        .map(|p| p.join("sessions"))
+}
+
+pub fn recent(dir: &Path) -> Vec<Session> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut items: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !entry.file_type().ok()?.is_file() || path.extension()? != "jsonl" {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            Some((meta.modified().ok()?, meta.len(), path))
+        })
+        .collect();
+    items.sort_unstable_by_key(|item| std::cmp::Reverse(item.0));
+    let mut bytes = 0;
+    items
+        .into_iter()
+        .take(20)
+        .filter_map(|(_, length, path)| {
+            if length > 32 * 1024 * 1024 - bytes {
+                return None;
+            }
+            bytes += length;
+            let mut s = load(&path).ok()?;
+            s.imported = false;
+            Some(s)
+        })
+        .collect()
+}
 
 pub fn load(path: &Path) -> Result<Session> {
     ensure!(
@@ -35,14 +75,29 @@ pub fn load(path: &Path) -> Result<Session> {
         Some("ChargeTest") => Mode::Charge,
         _ => bail!("未识别的 XPin 记录类型"),
     };
-    let mut session = Session::new(mode, 0);
+    let mut session = Session::blank(mode);
     session.state = State::History;
     session.imported = true;
+    session.path = Some(path.to_owned());
+    session.wireless = header["Wireless"].as_bool().unwrap_or(false);
     session.device = field(&header, "Name", "已导入设备");
     session.platform = field(&header, "Platform", "未知平台");
-    session.os = session.platform.clone();
+    session.os = if session.platform == "Harmony" {
+        "HarmonyOS".into()
+    } else {
+        session.platform.clone()
+    };
     session.package = field(&header, "Target", "本地记录");
-    session.app = session.package.clone();
+    session.app = if header["Source"] == "XPin" {
+        session
+            .package
+            .rsplit('.')
+            .next()
+            .unwrap_or(&session.package)
+            .to_owned()
+    } else {
+        session.package.clone()
+    };
     let wall = header["Started"]
         .as_str()
         .and_then(|v| v.strip_prefix("/Date("))
@@ -80,10 +135,7 @@ pub fn load(path: &Path) -> Result<Session> {
             Err(_) if lines.peek().is_none() && !raw.trim_end().ends_with('}') => break,
             Err(e) => bail!("第 {} 行无法读取，{e}", index + 2),
         };
-        let get = |key: &str| v[key].as_f64().filter(|v| v.is_finite());
-        let time = get("Seconds").context("采样点缺少时间")?;
-        ensure!((last..=315360000.).contains(&time), "无效时间轴");
-        let delta = time - last;
+        let (time, sample) = parse_sample(&v, index, last, cuts.is_empty())?;
         last = time;
         let seq = index;
         index += 1;
@@ -93,50 +145,75 @@ pub fn load(path: &Path) -> Result<Session> {
         if cut < cuts.len() && seq >= cuts[cut].0 {
             continue;
         }
-        let frames: Vec<u64> = v["FrameMs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_f64)
-            .filter(|&ms| ms > 0. && ms <= 86400000.)
-            .map(|ms| (ms * 1e6).round() as u64)
-            .collect();
-        let fps = get("Fps");
-        let mut sample = Sample {
-            sequence: seq,
-            segment: v["Segment"].as_i64().unwrap_or(0),
-            delta,
-            fps,
-            power: get("Power"),
-            cpu: get("Cpu"),
-            battery: get("Battery"),
-            temp: get("Temperature"),
-            voltage: get("Voltage"),
-            current: get("Current"),
-            reported_low: if cuts.is_empty() { get("Low") } else { None },
-            frames,
-            ..Default::default()
-        };
-        sample.gap = sample.frames.is_empty()
-            && [
-                sample.fps,
-                sample.reported_low,
-                sample.power,
-                sample.cpu,
-                sample.battery,
-                sample.temp,
-                sample.voltage,
-                sample.current,
-            ]
-            .iter()
-            .all(Option::is_none);
         session.line.append(sample);
     }
     ensure!(cuts.iter().all(|&(_, b)| b < index), "剪辑范围超出原始记录");
     ensure!(!session.line.rows.is_empty(), "没有可显示的保留采样");
     session.meter = mode == Mode::Charge && session.line.totals.power.n > 0;
     session.level_chart = !session.meter;
+    session.status = session
+        .line
+        .rows
+        .last()
+        .map(|row| row.note.clone())
+        .unwrap_or_default();
     Ok(session)
+}
+
+/// The IPC stream and JSONL replay use exactly the same units and null handling.
+/// Keep the wire timestamp separate from the trimmed zero-based chart timeline.
+pub fn parse_sample(
+    v: &Value,
+    seq: usize,
+    last: f64,
+    allow_reported_low: bool,
+) -> Result<(f64, Sample)> {
+    let get = |key: &str| v[key].as_f64().filter(|v| v.is_finite());
+    let time = get("Seconds").context("采样点缺少时间")?;
+    ensure!((last..=315360000.).contains(&time), "无效时间轴");
+    let frames: Vec<u64> = v["FrameMs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .filter(|&ms| ms > 0. && ms <= 86400000.)
+        .map(|ms| (ms * 1e6).round() as u64)
+        .collect();
+    let fps = get("Fps");
+    let mut sample = Sample {
+        sequence: seq,
+        segment: v["Segment"].as_i64().unwrap_or(0),
+        delta: time - last,
+        utc_ms: v["UtcMs"].as_i64().filter(|n| *n > 0),
+        meter_seconds: get("MeterSeconds"),
+        battery_seconds: get("BatterySeconds"),
+        layer: field(v, "Layer", ""),
+        note: field(v, "Note", ""),
+        fps,
+        power: get("Power"),
+        cpu: get("Cpu"),
+        battery: get("Battery"),
+        temp: get("Temperature"),
+        voltage: get("Voltage"),
+        current: get("Current"),
+        reported_low: if allow_reported_low { get("Low") } else { None },
+        frames,
+        ..Default::default()
+    };
+    sample.gap = sample.frames.is_empty()
+        && [
+            sample.fps,
+            sample.reported_low,
+            sample.power,
+            sample.cpu,
+            sample.battery,
+            sample.temp,
+            sample.voltage,
+            sample.current,
+        ]
+        .iter()
+        .all(Option::is_none);
+    Ok((time, sample))
 }
 
 fn field(v: &Value, key: &str, fallback: &str) -> String {
@@ -153,7 +230,13 @@ fn field(v: &Value, key: &str, fallback: &str) -> String {
 pub fn export_name(s: &Session) -> String {
     format!(
         "XPin-{}-{}-{}.{}",
-        if s.imported { "preview" } else { "demo" },
+        if s.is_demo() {
+            "demo"
+        } else if s.mode == Mode::Perf {
+            "perf"
+        } else {
+            "charge"
+        },
         s.stamp.format("%Y%m%d-%H%M%S"),
         if s.line.selection.is_some() {
             "range"
@@ -193,11 +276,7 @@ fn performance_sheet(s: &Session) -> Result<Vec<u8>> {
         .set_bold()
         .set_background_color(0xE2EFFF)
         .set_font_color(0x1555A8);
-    let label = if s.imported {
-        "本地记录"
-    } else {
-        "演示数据"
-    };
+    let label = s.source_label();
     let stats = s.line.stats();
     ensure!(
         stats.n > 0 && stats.n < 1_048_576,
@@ -286,11 +365,7 @@ fn charge_table(s: &Session) -> Result<Vec<u8>> {
     use std::fmt::Write as _;
     let mut rows =
         String::from("\u{feff}数据来源,用时(s),电量(%),功率(W),电压(V),电流(A),温度(°C)\r\n");
-    let kind = if s.imported {
-        "本地记录"
-    } else {
-        "演示数据"
-    };
+    let kind = s.source_label();
     let samples = s.line.selected_rows();
     ensure!(!samples.is_empty(), "没有可导出的数据");
     for row in samples {

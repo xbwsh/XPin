@@ -137,15 +137,7 @@ impl XPin {
                         .truncate(),
                     )
                     .child(space())
-                    .child(text(
-                        if s.imported {
-                            "本地导入"
-                        } else {
-                            "演示数据"
-                        },
-                        11.,
-                        t.muted,
-                    ))
+                    .child(text(s.source_label(), 11., t.muted))
                     .child(text(clock(s.line.end()), 12.5, c)),
             );
         }
@@ -242,7 +234,7 @@ impl XPin {
                     match n {
                         0 => format(st.first_level, Metric::Level),
                         1 => format(st.last_level, Metric::Level),
-                        2 => format(st.power.average(), Metric::Power),
+                        2 => format(st.average_watts(), Metric::Power),
                         3 => format(st.power.maximum(), Metric::Power),
                         4 => st
                             .energy

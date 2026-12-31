@@ -9,3 +9,7 @@
 *.jsonl.edits
 *.jsonl.export
 *.user
+*.xthermal
+/.venv-ios/
+/tools/
+/sessions/

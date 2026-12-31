@@ -48,6 +48,18 @@ async fn render(out: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
         "small-selection",
         "small-charging",
         "small-analysis",
+        "small-live",
+        "small-connection",
+        "small-apps",
+        "small-meter",
+        "small-charge-ready",
+        "live-empty",
+        "live-ready",
+        "live-recording",
+        "live-charging",
+        "live-connection",
+        "live-wifi",
+        "live-thermal",
     ];
     let opts = WindowOptions {
         focus: false,
@@ -57,7 +69,13 @@ async fn render(out: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
     let handle = cx
         .update(|cx| {
             cx.open_window(opts, move |win, cx| {
-                cx.new(|cx| XPin::new(win, cx, vec!["--still".into(), "--light".into()]))
+                cx.new(|cx| {
+                    XPin::new(
+                        win,
+                        cx,
+                        vec!["--demo".into(), "--still".into(), "--light".into()],
+                    )
+                })
             })
         })
         .await?;
@@ -79,6 +97,7 @@ async fn render(out: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
                 win.resize(extent);
             }
             app.index = 0;
+            app.demo = true;
             app.dark = Some(false);
             app.overlay = None;
             app.work = [
@@ -86,6 +105,14 @@ async fn render(out: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
                 crate::model::Desk::new(crate::data::Mode::Charge),
             ];
             let src = Source::Device(0);
+            if name.contains("live")
+                || matches!(
+                    name,
+                    "small-connection" | "small-apps" | "small-meter" | "small-charge-ready"
+                )
+            {
+                prepare_live_case(app, name);
+            }
             match name {
                 "multi" | "small-multi" => app.work[0].board = true,
                 "charging" | "small-charging" => app.index = 1,
@@ -195,4 +222,84 @@ fn icon_bounds(scale: f32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> anyhow::Resul
         }
     }
     Ok([left, top, right, bottom])
+}
+
+// Simulate the protocol, never a physical device, for offline UI regression checks.
+fn prepare_live_case(app: &mut XPin, name: &str) {
+    use crate::{capture::Hardware, data::Mode, model::Desk};
+    use serde_json::json;
+    use xpin_device::Event;
+    app.demo = false;
+    app.hardware = Hardware::default();
+    app.work = [Desk::empty(Mode::Perf), Desk::empty(Mode::Charge)];
+    if name == "live-empty" {
+        return;
+    }
+    let event = |kind: &str, mode: &str, data| Event {
+        id: 7,
+        mode: mode.into(),
+        op: "start".into(),
+        kind: kind.into(),
+        key: "fixture".into(),
+        message: String::new(),
+        data,
+    };
+    app.hardware
+        .apply(
+            event(
+                "devices",
+                "",
+                json!({"phones":[{
+        "key":"fixture","name":"Android 测试设备","platform":"Android","usb":true,"wifi":true
+    }],"notices":["未找到 hdc.exe，请检查工具目录或 PATH。"],"recorder":true,
+        "adb":true,"hdc":false,"apple":false}),
+            ),
+            &mut app.work,
+        )
+        .unwrap();
+    match name {
+        "small-apps" => {
+            app.hardware.choices = (0..25).map(|i| format!("org.example.app{i}")).collect();
+            app.overlay = Some(Overlay::Apps(0));
+        }
+        "small-meter" => {
+            app.index = 1;
+            app.overlay = Some(Overlay::Meter(0));
+        }
+        "small-charge-ready" => app.index = 1,
+        "small-connection" | "live-connection" => app.overlay = Some(Overlay::Diagnostics),
+        "live-thermal" => app.overlay = Some(Overlay::Thermal(Source::Device(0))),
+        "live-wifi" => {
+            app.hardware.confirmation = Some(("192.168.1.2:5555".into(), "opaque".into()));
+            app.overlay = Some(Overlay::Wifi(0));
+        }
+        "live-recording" | "live-charging" | "small-live" => {
+            app.index = usize::from(name == "live-charging");
+            let mode = if app.index == 0 { "perf" } else { "charge" };
+            let s = &mut app.work[app.index].devices[0];
+            if app.index == 0 {
+                crate::capture::set_target(s, "org.example.test").unwrap();
+            }
+            s.probe.as_mut().unwrap().pending = 7;
+            app.hardware
+                .apply(
+                    event("started", mode, json!({"file":"fixture.jsonl"})),
+                    &mut app.work,
+                )
+                .unwrap();
+            for i in 0..12 {
+                let value = if app.index == 0 {
+                    let mut frames = vec![16.67; 55];
+                    frames.push(20. + (i % 4) as f64 * 2.);
+                    json!({"Seconds":i,"Fps":55+i%4,"FrameMs":frames,"Note":"外接供电，暂停功耗估算"})
+                } else {
+                    json!({"Seconds":i,"Battery":61+(i/8),"Temperature":32,"Note":"充电中"})
+                };
+                app.hardware
+                    .apply(event("sample", mode, value), &mut app.work)
+                    .unwrap();
+            }
+        }
+        _ => {}
+    }
 }

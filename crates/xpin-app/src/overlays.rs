@@ -1,17 +1,17 @@
 use crate::{Act, Overlay, XPin, controls::*, data::*, model::*, theme::*};
 use gpui::{prelude::*, *};
 
-fn group() -> Div {
+pub(super) fn group() -> Div {
     col().gap(px(7.))
 }
-fn help(t: Theme, label: impl Into<SharedString>) -> Div {
+pub(super) fn help(t: Theme, label: impl Into<SharedString>) -> Div {
     div()
         .text_color(t.muted)
         .text_size(px(12.5))
         .line_height(px(20.))
         .child(label.into())
 }
-fn setting(t: Theme, title: &str, value: impl Into<SharedString>) -> Div {
+pub(super) fn setting(t: Theme, title: &str, value: impl Into<SharedString>) -> Div {
     row()
         .h(px(32.))
         .gap(px(12.))
@@ -19,7 +19,7 @@ fn setting(t: Theme, title: &str, value: impl Into<SharedString>) -> Div {
         .child(space())
         .child(strong(value, 13., t.text).truncate())
 }
-fn choice(
+pub(super) fn choice(
     t: Theme,
     action: Act,
     mark: &'static str,
@@ -58,7 +58,13 @@ fn choice(
             .border_color(t.accent.opacity(0.35))
     })
 }
-fn confirm(t: Theme, action: Act, title: &str, danger: bool, cx: &mut Context<XPin>) -> Div {
+pub(super) fn confirm(
+    t: Theme,
+    action: Act,
+    title: &str,
+    danger: bool,
+    cx: &mut Context<XPin>,
+) -> Div {
     row()
         .justify_end()
         .mt(px(10.))
@@ -122,6 +128,11 @@ impl XPin {
     }
 
     fn popup_contents(&self, menu: Overlay, cx: &mut Context<Self>) -> (&'static str, Div) {
+        if !self.demo
+            && let Some(content) = self.device_popup(menu, cx)
+        {
+            return content;
+        }
         let t = self.theme();
         let d = self.desk();
         match menu {
@@ -148,8 +159,8 @@ impl XPin {
                     .child(setting(t,"打开本地记录",format!("{shortcut} + O")))
                     .child(setting(t,"另存当前记录或选区",format!("{shortcut} + E")))
                     .child(setting(t,"撤销剪辑",format!("{shortcut} + Z")))
-                    .child(rule(t.line)).child(help(t,"XPin · GPUI 跨平台原型   0.1.0"))
-                    .child(help(t,"本次会话的设置和记录只保留在内存中。需要保留结果时，请在退出前导出。")))
+                    .child(rule(t.line)).child(help(t,"XPin · GPUI   0.2.0"))
+                    .child(help(t,if self.demo {"演示模式只在内存中运行，退出前可导出记录。"}else{"实测数据自动保存至本机。剪辑仅影响当前视图，可按 Ctrl + E 另存结果。"})))
             }
             Overlay::Diagnostics=>("连接诊断",group()
                 .child(row().gap(px(9.)).child(chip("模拟器运行中",t.green)).child(text(d.mode.title(),13.,t.text)))
@@ -263,7 +274,7 @@ impl XPin {
                 ("筛选记录",body)
             }
             Overlay::Remove(i)=>("移除记录",group().child(setting(t,"设备",d.records[i].device.clone()))
-                .child(help(t,"仅从当前原型会话移除这份记录。原始文件和已导出的表格会保留。"))
+                .child(help(t,"仅从当前列表移除这份记录。原始文件和已导出的表格会保留。"))
                 .child(confirm(t,Act::Remove(i),"移除",true,cx))),
             Overlay::Chart(..)=>unreachable!("chart menus are anchored"),
         }

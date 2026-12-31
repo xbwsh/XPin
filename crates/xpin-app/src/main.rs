@@ -1,13 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod analysis;
+mod capture;
 mod charging;
 mod chart;
 mod controls;
-mod data;
-mod files;
+use xpin_core::{data, files, model};
+mod device_menus;
 mod input;
-mod model;
+mod live;
 mod overlays;
 mod performance;
 mod scroll;
@@ -85,10 +86,13 @@ enum Act {
     FinishCharge,
     ResetCharge,
     ClearQuery,
+    Device(live::DeviceAct),
 }
 
 struct XPin {
     work: [Desk; 2],
+    demo: bool,
+    hardware: capture::Hardware,
     index: usize,
     dark: Option<bool>,
     system_dark: bool,
@@ -111,7 +115,9 @@ impl XPin {
     fn new(window: &mut Window, cx: &mut Context<Self>, args: Vec<String>) -> Self {
         let has = |flag: &str| args.iter().any(|s| s == flag);
         let index = usize::from(has("--charge"));
-        let mut work = [Desk::new(Mode::Perf), Desk::new(Mode::Charge)];
+        let demo = has("--demo") || !cfg!(windows);
+        let make_desk = if demo { Desk::new } else { Desk::empty };
+        let mut work = [make_desk(Mode::Perf), make_desk(Mode::Charge)];
         let d = &mut work[index];
         d.board = has("--multi") && index == 0;
         if has("--analysis") {
@@ -124,7 +130,7 @@ impl XPin {
         focus.focus(window, cx);
         let search = cx.new(input::Search::new);
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        if !has("--still") {
+        if demo && !has("--still") {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -147,6 +153,8 @@ impl XPin {
         }
         let mut app = Self {
             work,
+            demo,
+            hardware: capture::Hardware::default(),
             index,
             dark: if has("--dark") {
                 Some(true)
@@ -170,6 +178,12 @@ impl XPin {
             scrolls: scroll::Scrolls::default(),
             thumb: None,
         };
+        app.scrolls
+            .columns
+            .resize_with(app.work[0].devices.len(), ScrollHandle::new);
+        if !demo {
+            app.start_hardware(cx);
+        }
         if let Some(path) = args
             .iter()
             .find(|s| s.to_ascii_lowercase().ends_with(".jsonl"))
@@ -246,6 +260,9 @@ impl XPin {
                     }
                 }
                 if let Some(&(n, id)) = added.first() {
+                    app.overlay = None;
+                    app.hardware.close_menu();
+                    app.drag = None;
                     app.index = n;
                     let d = app.desk_mut();
                     d.record = id;
@@ -351,9 +368,28 @@ impl XPin {
         use Act::*;
         self.drag = None;
         self.thumb = None;
-        let prior = self.overlay.take();
         self.focus.focus(window, cx);
+        if !self.demo {
+            match self.device_action(action, window, cx) {
+                Ok(true) => {
+                    cx.notify();
+                    return;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    if self.overlay.is_some() {
+                        self.hardware.menu_message = e.to_string();
+                    } else {
+                        self.notice(e.to_string(), cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        let prior = self.overlay.take();
         match action {
+            Device(_) => {}
             View(menu) => {
                 if matches!(menu, Overlay::Apps(_)) {
                     self.clear_query(window, cx);
@@ -557,7 +593,7 @@ impl XPin {
                 }
                 d.record = i.min(d.records.len().saturating_sub(1));
                 d.reset_comparison();
-                self.notice("已从原型移除，磁盘文件不受影响", cx);
+                self.notice("已从当前列表移除，磁盘文件不受影响", cx);
             }
             Filter(n) => self.desk_mut().filter = n,
             Compare(i) => {
@@ -629,7 +665,17 @@ impl Render for XPin {
         let main = match d.page {
             Page::Analysis => self.analysis(cx),
             Page::Records if d.records.is_empty() => self.empty_records(cx),
-            Page::Devices if d.mode == Mode::Perf && d.board => self.board(cx),
+            Page::Devices
+                if !self.has_source(src)
+                    || (!self.demo
+                        && d.connected() == 0
+                        && !d.devices.iter().any(|s| s.state.active() || s.pending())) =>
+            {
+                self.empty_devices(cx)
+            }
+            Page::Devices if d.mode == Mode::Perf && d.board && d.connected() >= 2 => {
+                self.board(cx)
+            }
             _ if d.mode == Mode::Charge => self.charging(src, cx),
             _ => self.performance(src, cx),
         };
@@ -764,7 +810,14 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(960.), px(600.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("XPin  ·  GPUI 跨平台原型  0.1".into()),
+                    title: Some(
+                        if args.iter().any(|s| s == "--demo") || !cfg!(windows) {
+                            "XPin  ·  演示模式  0.2"
+                        } else {
+                            "XPin  ·  0.2  dev"
+                        }
+                        .into(),
+                    ),
                     ..Default::default()
                 }),
                 ..Default::default()

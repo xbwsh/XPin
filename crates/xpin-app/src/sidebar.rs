@@ -117,6 +117,13 @@ impl XPin {
         } else {
             "切换到性能测试"
         };
+        let background = &self.work[1 - self.index];
+        let running = background.live();
+        let paused = background
+            .devices
+            .iter()
+            .filter(|s| s.state == State::Paused)
+            .count();
         rail.child(
             hit(
                 row()
@@ -127,6 +134,12 @@ impl XPin {
                     .mt(px(8.))
                     .child(logo(t.mode.other(), 24.))
                     .child(strong(other, 12.5, t.text))
+                    .when(!self.demo && running > 0, |v| {
+                        v.child(chip(format!("{running} 进行中"), t.green))
+                    })
+                    .when(!self.demo && running == 0 && paused > 0, |v| {
+                        v.child(chip("已暂停", t.amber))
+                    })
                     .child(space())
                     .child(icon("swap", 15., t.muted)),
                 Act::ChangeMode(t.mode.other()),
@@ -335,9 +348,26 @@ impl XPin {
                                     .child(text(format!("{}  ·  离线", s.platform), 11., t.muted)),
                             )
                             .child(
-                                btn(t, Act::Connect(i), "", "连接", Plain, cx)
-                                    .h(px(24.))
-                                    .px(px(4.)),
+                                btn(
+                                    t,
+                                    if s.state.active() {
+                                        Act::Select(Source::Device(i))
+                                    } else {
+                                        Act::Connect(i)
+                                    },
+                                    "",
+                                    if s.state.active() {
+                                        "查看"
+                                    } else if self.demo {
+                                        "连接"
+                                    } else {
+                                        "查找"
+                                    },
+                                    Plain,
+                                    cx,
+                                )
+                                .h(px(24.))
+                                .px(px(4.)),
                             ),
                     );
                 }
@@ -350,7 +380,21 @@ impl XPin {
             .child(
                 row()
                     .gap(px(8.))
-                    .child(btn(t, Act::Scan, "find", "查找设备", Primary, cx).flex_1())
+                    .child(
+                        btn(
+                            t,
+                            Act::Scan,
+                            "find",
+                            if self.hardware.scanning != 0 {
+                                "查找中…"
+                            } else {
+                                "查找设备"
+                            },
+                            Primary,
+                            cx,
+                        )
+                        .flex_1(),
+                    )
                     .child(
                         btn(
                             t,

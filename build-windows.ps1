@@ -4,6 +4,7 @@ param(
     [switch]$LocalTools,
     [switch]$Offline,
     [switch]$Test,
+    [switch]$DirectOnly,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist')
 )
 $ErrorActionPreference = 'Stop'
@@ -65,18 +66,33 @@ try {
         }
         Set-XPinProcessValue CARGO_TARGET_DIR (Join-Path $PSScriptRoot 'target')
     }
-    if ($Test) { Invoke-XPinCargo @('test') }
+    if (!$DirectOnly) {
+        $archive = & .\platform\windows\perf\build-recorder.ps1 -OutputDirectory (Join-Path $PSScriptRoot '.build\android')
+        Set-XPinProcessValue XPIN_ANDROID_RECORDER "$archive"
+    } else {
+        Set-XPinProcessValue XPIN_ANDROID_RECORDER ''
+    }
+    if ($Test) {
+        Invoke-XPinCargo @('test','--workspace')
+        & .\platform\windows\tests\test.ps1 -Collector (Join-Path $env:CARGO_TARGET_DIR 'debug\XPin.Capture.exe')
+    }
     if ($LocalTools) { Set-XPinProcessValue CARGO_TARGET_DIR "$cache\optimized" }
     Invoke-XPinCargo @('build','--release')
     [void][System.IO.Directory]::CreateDirectory($destination)
-    $exe = Join-Path $env:CARGO_TARGET_DIR 'release\XPin.exe'
-    $out = Join-Path $destination 'XPin.exe'
-    if (-not (Test-Path -LiteralPath $out) -or
-        (Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $out).Hash) {
-        Copy-Item -LiteralPath $exe -Destination $out
+    foreach ($file in @('XPin.exe','XPin.Capture.exe','IOSBridge.py','IOS.md')) {
+        $src = Join-Path $env:CARGO_TARGET_DIR "release\$file"
+        $out = Join-Path $destination $file
+        if (-not (Test-Path -LiteralPath $out) -or
+            (Get-FileHash -LiteralPath $src).Hash -ne (Get-FileHash -LiteralPath $out).Hash) {
+            Copy-Item -LiteralPath $src -Destination $out
+        }
     }
-    Copy-Item -LiteralPath '.\LICENSE' -Destination $destination
-    Write-Output "Built $out"
+    Copy-Item -LiteralPath '.\LICENSE','.\README.md' -Destination $destination
+    $zip = Join-Path $destination 'XPin-Windows-x64.zip'
+    $bundle = @('XPin.exe','XPin.Capture.exe','IOSBridge.py','IOS.md','LICENSE','README.md') |
+        ForEach-Object { Join-Path $destination $_ }
+    Compress-Archive -LiteralPath $bundle -DestinationPath $zip -Force
+    Write-Output "Built $destination\XPin.exe and $zip"
 } finally {
     Pop-Location
     foreach ($key in $previous.Keys) {

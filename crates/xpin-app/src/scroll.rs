@@ -10,7 +10,7 @@ pub struct Scrolls {
     pub analysis: ScrollHandle,
     pub charging: ScrollHandle,
     pub metrics: ScrollHandle,
-    pub columns: [ScrollHandle; 5],
+    pub columns: Vec<ScrollHandle>,
 }
 
 pub struct ThumbDrag {

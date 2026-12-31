@@ -1,77 +1,73 @@
-# XPin GPUI 桌面原型
+# XPin
 
-用同一套 Rust 和 GPUI 代码展示性能测试、充电测试、多机监控和本地记录分析。界面参照两个 macOS 客户端。现有 SwiftUI 和 WPF 项目可独立构建、使用。
+XPin 在同一款桌面应用中提供性能和充电测试。两个工作区共用设备列表、图表和记录处理代码，可独立开始、暂停和结束。切换工作区不会中断采集。
 
-本仓库的 `main` 分支保存统一 GPUI 原型基线，开发工作在 `dev` 分支进行。原有 XPinCore、XPinPerfTest、XPinChargeTest 继续保留。
+`main` 保存统一 GPUI 原型基线。日常开发在 `dev` 进行。本仓库可独立构建，原有 XPinCore、XPinPerfTest、XPinChargeTest 无需放在相邻目录。
 
-## 先看效果
+## Windows 快速开始
 
-Windows x64 便携包解压后双击 `XPin.exe`。在源码目录构建时，可执行文件位于 `dist\XPin.exe`。本机已在 Windows 11 x64、150% 缩放下验证。运行需要可用的 Direct3D 11 环境和 Microsoft Visual C++ x64 运行库。
+1. 完整解压 `XPin-Windows-x64.zip`，保持 `XPin.exe`、`XPin.Capture.exe` 和 `IOSBridge.py` 在同一目录。运行环境为 Windows 10/11 x64、Direct3D 11、.NET Framework 4.8 和 Microsoft Visual C++ x64 运行库。
+2. 为需要测试的平台准备设备工具。应用在启动时查找设备，可点左下角「连接诊断」查看可用工具和授权提示。
+3. 用 USB 连接设备并在设备上允许调试或信任电脑。打开 `XPin.exe`，按需点击「查找设备」。同一台设备的 USB 和 Wi-Fi 连接会合并。
+4. 在性能页选择应用或填写包名。Android 和鸿蒙上也可以打开待测应用后直接点击「开始采集」，自动识别前台应用。点击左下角切换到充电测试。充电页的开始、暂停和结束可控制多台已连接设备。
+5. 点击「停止采集」或「结束测试」查看本地记录。退出应用会停止后台采集。演示模式仅在使用 `--demo` 时启用。
 
-- 左上角的产品名打开切换菜单。左下角可直接切换性能和充电工作区。两边的演示任务在窗口打开期间独立更新。
-- 默认显示模拟的帧率、1% Low 和整机功耗。「多机并排」可同时看两台设备。「采集指标」可添加 CPU、温度和帧时间图表。
-- 在图表中拖动框选，右键可以放大、清除或剪辑。滚轮缩放时间轴，按住 Shift 拖动平移，双击还原。拖动图表下方的手柄也可以缩放。长列表右侧有竖向滚动条。
-- 「流畅度」展示全程或选区的有效间隔数、1% Low 首次有效位置及帧时间分位数。1% Low 至少需要 100 个有效帧间隔，0.1% Low 需要 1000 个。首批不足时保留缺测，悬停可查看进度。剪辑后按保留的间隔重算。
-- 充电页可切换电量和输入功率。「分析」可选择最多 5 份同一产品的记录对比。
-- 设备、应用、USB 转无线、图层、增强状态、热像及 POWER-Z 绑定均为演示，不访问真实手机、网络、仪表或摄像头。真实采集请继续使用对应的正式客户端。
+| 平台或选件 | 环境与读数 |
+| --- | --- |
+| Android | Android Platform-Tools 中的 `adb.exe` 及其 DLL。通过 SurfaceFlinger 采集呈现帧，支持选择图层、读图形增强状态、CPU、电量和电池温度。 |
+| HarmonyOS | DevEco 的 `hdc.exe` 及其依赖。通过 RenderService 读取目标应用帧，并读取设备电池服务和 CPU。 |
+| iOS | Apple 移动设备服务与 libimobiledevice 的 `idevice_id.exe`、`ideviceinfo.exe`。性能采集为实验性支持，另需 Python、pymobiledevice3 及开发者服务，详见 [iOS 指南](platform/windows/perf/IOS.md) 或便携包中的 `IOS.md`。 |
+| USB 功率计 | 支持 POWER-Z KM003C 和 WinUSB 驱动。每台手机可绑定一个仪表。未绑定时记录设备可提供的电量与温度，功率、电流、电压留空。 |
+| 红外热像 | C200 Pro 的 USB 相机模式和支持 DirectShow 的 `ffmpeg.exe`。在「热像」中主动选择预览或录制，关闭面板即停止。录制保存原始温度矩阵和 CSV，时间轴独立于手机测试。 |
 
-## 记录与导出
+外部设备工具和驱动不随包分发。可使用程序旁的 `tools` 文件夹、`PATH` 或环境变量 `XPIN_TOOLS` 指向的目录。只需准备本次使用的平台和仪器。设备是否提供特定指标取决于系统版本、权限和运行状态。
 
-使用 Ctrl+O（macOS 用 ⌘O）选择一份或多份现有 Windows 客户端的 `.jsonl` 记录，单个文件上限 128 MB。原型会读取同名 `.jsonl.edits` 中已有的剪辑和双电芯设置。记录保存在当前窗口的内存中，不会自动扫描客户端目录、修改原文件或写回剪辑。Ctrl+Z 撤销本次会话的上一次剪辑。
+### 无线连接与设备缓存
 
-Ctrl+E 可将当前选区或全程导出到新文件。性能数据导出为 Excel，充电数据导出为 CSV。演示数据会标明来源。退出前请另存需要保留的结果。导入仅支持上述 Windows 日志，分析和报表为原型功能。
+- 在设备卡片选择「转无线」。优先复用已授权的 Wi-Fi 连接，核对同一设备的身份。若必须重启调试服务并打开 5555 端口，应用会再次请求确认。只在可信网络使用。切回 USB 后请按需在手机上关闭无线调试。
+- 「手动连接」支持 Android 和鸿蒙的 IPv4 地址与端口。Android 首次配对时输入配对地址、空格和六位配对码，成功后使用无线调试主页面的连接端口。iOS 通过已配对的 Wi-Fi 同步连接。
+- Android 默认直接采样。带缓存组件的版本可在选择应用后的「FPS 图层」面板启用设备缓存。启动时会向已授权设备的临时目录上传采样组件，无需安装 APK。正常结束时清理，断连后设备进程会自行超时退出。缓存最多保留 120 个采样点，恢复连接时核对设备和会话再补录。暂停或停止会结束当前缓存段。
 
-## 构建
+### 指标与记录
 
-以下命令均在本目录执行。使用稳定版 Rust，保留 Cargo.lock。应用内的两枚图标已打包在 `crates/xpin-app/assets` 中，构建时不需要相邻仓库。
+- 帧率取自应用实际呈现时间戳。开始或恢复时先建立基线，首批可能没有帧。可读取的静止画面可能显示 0 FPS，缺测显示「—」。1% Low 至少需要 100 个有效帧间隔，0.1% Low 需要 1,000 个。剪辑和选区按保留的间隔重算。
+- 性能页的整机功耗根据电池放电估算。外接供电、正在充电或来源不明时留空。充电页的平均输入功率和输入电能按功率计时间戳进行梯形积分，跳过暂停、剪辑断点和超过 1.5 秒的采样间隙。
+- 新记录从首个有效读数起逐行写入 `%LOCALAPPDATA%\XPin\sessions`。可通过 `XPIN_DATA_DIR` 指定其他根目录。启动自动载入最近 20 个日志中合计不超过 32 MB 的记录。点击「连接诊断 → 记录目录」可定位文件。
+- Ctrl+O 支持只读导入原 Windows 客户端或 XPin 的 JSONL 记录，单个文件上限 128 MB。兼容原有 `.jsonl.edits` 剪辑信息。应用不会扫描旧客户端目录。移除列表项或剪辑曲线不会改写磁盘上的原始日志。
+- 拖动图表框选，右键打开操作菜单，滚轮缩放，Shift 拖动平移，双击还原。Ctrl+Z 撤销剪辑。Ctrl+E 将选区或全程另存为 Excel（性能）或 CSV（充电）。剪辑和显示设置仅在本次窗口中保留。「分析」支持最多 5 份同一类型记录对比。
 
-### Windows x64
-
-准备 Rust MSVC、Visual Studio C++ x64 工具链，以及含 fxc.exe 和 rc.exe 的 Windows SDK。在 x64 Developer PowerShell 中运行
+## 源码与构建
 
 ```powershell
+git switch dev
 .\build-windows.ps1 -Test
 .\dist\XPin.exe
 ```
 
-已经准备好本机专用缓存 `.build/gpui` 的工作区可以使用 `.\build-windows.ps1 -LocalTools -Offline -Test`。这份可选缓存不随源码分发。若原型正在运行，可用 `-OutputDirectory .\dist\next` 指定另一个构建目录。
+使用稳定版 Rust MSVC、Visual Studio C++ x64 工具链和包含 fxc.exe、rc.exe 的 Windows SDK。在 x64 Developer PowerShell 中执行。脚本使用 Windows 自带的 .NET Framework C# 编译器，将程序、采集进程和说明文件打入 `dist\XPin-Windows-x64.zip`。可用 `-OutputDirectory` 指定输出目录。
+
+Android 缓存组件的构建依赖 JDK 17+、Android SDK Platform 26+ 与包含 D8 的 Build Tools。可设置 `JAVA_HOME`、`ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。缺少工具时自动构建直接采样版，也可传入 `-DirectOnly`。只有本地已经准备好 `.build/gpui` 工具链缓存时才使用 `-LocalTools -Offline`。
 
 ### macOS
 
-准备 Rust、Xcode 和 Metal 编译工具，在 Mac 上运行
+准备 Rust、Xcode 和 Metal 编译工具。在 Mac 上运行 `cargo run --release --locked`。当前复用 GPUI 原型和记录分析功能，默认使用演示模式。macOS 原生采集仍由原客户端提供，统一版尚未在 Mac 上实机验证。
 
-```sh
-cargo test --locked
-cargo run --release --locked
-```
-
-当前已验证 Intel 和 Apple 芯片两种目标的依赖解析。macOS 原生编译和运行仍需在 Mac 上验证。
-
-### 启动参数
-
-| 参数 | 作用 |
-| --- | --- |
-| `--charge` | 打开充电工作区 |
-| `--multi` | 打开性能多机视图 |
-| `--records` 或 `--analysis` | 打开记录或分析页 |
-| `--dark` 或 `--light` | 指定外观，默认跟随系统 |
-| `--still` | 固定演示数据，适合检查布局 |
-| 一个 `.jsonl` 路径 | 启动时只读载入该记录 |
-
-## 验证与代码位置
+### 开发检查
 
 ```sh
 cargo fmt --all --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace
 cargo run --locked --features snapshot -- --snapshots preview-check
 ```
 
-最后一条命令需要图形环境和一个尚不存在的输出目录。它仅渲染原型自身的演示场景，检查明暗两种外观中两款产品的侧栏图标边界和透明圆角，并生成常规及窄窗口预览。日常构建不启用 snapshot。真实日志的只读回归测试默认跳过，可将明确选定的文件路径放入 `XPIN_TEST_INPUTS` 后运行 `cargo test --locked inspect_local_journal -- --ignored`。
+Windows 的 `-Test` 还会运行采集器自测、设备身份与无线切换测试、热像归档测试，以及使用隔离设备工具的跨进程测试。渲染检查需要可用的图形环境和未创建的输出目录，不访问真实设备。可用 `XPIN_TEST_INPUTS` 明确指定本地样本，再执行 `cargo test --locked -p xpin-core inspect_local_journal -- --ignored` 做只读回放。
 
-- `crates/xpin-app/src/model.rs` 管理两个工作区、演示设备与采样。真实采集接入点是 `Timeline::append`。
-- `crates/xpin-app/src/data.rs` 处理时间轴、选区、剪辑和统计。`crates/xpin-app/src/files.rs` 负责本地记录及报表。
-- `crates/xpin-app/src/theme.rs`、`crates/xpin-app/src/controls.rs` 和 `crates/xpin-app/src/sidebar.rs` 提供共享视觉组件。`crates/xpin-app/src/chart.rs` 绘制图表并处理鼠标输入。
-- `crates/xpin-app/src/performance.rs`、`crates/xpin-app/src/charging.rs` 和 `crates/xpin-app/src/analysis.rs` 定义页面。`crates/xpin-app/src/overlays.rs` 定义菜单和弹窗。
+| 位置 | 职责 |
+| --- | --- |
+| `crates/xpin-app` | GPUI 窗口、性能和充电页面、图表、记录对比和设备操作 |
+| `crates/xpin-core` | 采样模型、帧与能量统计、剪辑、JSONL 读取和报表 |
+| `crates/xpin-device` | 启动与回收本地采集进程，通过标准输入输出收发事件 |
+| `platform/windows` | Windows 设备识别、采集与日志写入，含 Android 采样组件、iOS 桥接和仪器支持 |
 
-图标分别来自 XPinPerfTest 的 `Resources/SidebarIcon.png` 和 XPinChargeTest 的 `Assets/XPinChargeTest.iconset/icon_256x256.png`。两者统一通过 `theme::logo` 布局，充电图标按性能图标的透明内边距缩放，圆角设置在 GPUI 图片元素本身。
+启动参数包括 `--charge`、`--multi`、`--records`、`--analysis`、`--dark`、`--light`、`--demo`、`--still`（冻结演示数据），也可直接传入一个 JSONL 路径。两个产品图标沿用 XPinPerfTest 和 XPinChargeTest 的原始资源，统一在 GPUI 中处理边距和圆角。

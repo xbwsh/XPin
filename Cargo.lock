@@ -6229,16 +6229,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
+name = "xpin-core"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "rust_xlsxwriter",
+ "serde_json",
+]
+
+[[package]]
+name = "xpin-device"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "xpin-gpui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
  "gpui",
  "gpui_platform",
- "rust_xlsxwriter",
  "serde_json",
  "unicode-segmentation",
+ "xpin-core",
+ "xpin-device",
 ]
 
 [[package]]

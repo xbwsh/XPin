@@ -20,8 +20,17 @@ fn session_title(s: &Session, t: Theme, compact: bool) -> Div {
             row()
                 .gap(px(10.))
                 .child(strong(s.device.clone(), if compact { 17. } else { 23. }, t.text).truncate())
-                .child(chip(s.state.label(), c))
-                .when(!compact && !s.imported, |v| {
+                .child(chip(
+                    if s.pending() {
+                        "处理中"
+                    } else if s.probe.is_some() && !s.connected {
+                        "已断开"
+                    } else {
+                        s.state.label()
+                    },
+                    c,
+                ))
+                .when(!compact && s.is_demo(), |v| {
                     v.child(text("演示数据", 11.5, t.muted))
                 }),
         )
@@ -52,7 +61,7 @@ impl XPin {
             .when(!archived && d.connected() > 1, |v| {
                 v.child(btn(t, Act::Board(true), "multi", "多机并排", Neutral, cx))
             })
-            .when(!s.imported, |v| {
+            .when(!archived || s.is_demo(), |v| {
                 v.child(btn(
                     t,
                     Act::View(Overlay::Thermal(src)),
@@ -208,19 +217,56 @@ impl XPin {
         let mut main = row()
             .w_full()
             .gap(px(if compact { 7. } else { 11. }))
-            .child(app_icon(app, if compact { 34. } else { 42. }))
+            .child(if s.is_demo() {
+                app_icon(app, if compact { 34. } else { 42. })
+            } else {
+                row()
+                    .justify_center()
+                    .size(px(if compact { 34. } else { 42. }))
+                    .rounded(px(10.))
+                    .bg(t.accent.opacity(0.09))
+                    .child(icon(
+                        if s.package.is_empty() {
+                            "phone"
+                        } else {
+                            "apps"
+                        },
+                        21.,
+                        t.accent,
+                    ))
+            })
             .child(
                 col()
                     .flex_1()
                     .min_w_0()
                     .gap(px(2.))
                     .child(
-                        strong(s.app.clone(), if compact { 14. } else { 16. }, t.text).truncate(),
+                        strong(
+                            if s.app.is_empty() {
+                                "选择测试应用".to_owned()
+                            } else {
+                                s.app.clone()
+                            },
+                            if compact { 14. } else { 16. },
+                            t.text,
+                        )
+                        .truncate(),
                     )
                     .child(
                         text(
                             if s.imported {
                                 format!("只读导入 · {}", s.platform)
+                            } else if s.package.is_empty() {
+                                if s.platform == "iOS" {
+                                    "选择应用或输入 Bundle ID".into()
+                                } else {
+                                    "可直接开始，自动识别前台应用".into()
+                                }
+                            } else if s.platform != "Android"
+                                && !s.status.is_empty()
+                                && s.state.active()
+                            {
+                                s.status.clone()
                             } else {
                                 s.package.clone()
                             },
@@ -231,7 +277,7 @@ impl XPin {
                     ),
             );
         if let Source::Device(i) = src {
-            if !active && !compact {
+            if !active && !compact && !s.pending() {
                 main = main
                     .child(btn(
                         t,
@@ -241,14 +287,18 @@ impl XPin {
                         Neutral,
                         cx,
                     ))
-                    .child(btn(t, Act::App(i, 0), "phone", "前台应用", Neutral, cx));
+                    .when(s.platform != "iOS" || s.is_demo(), |v| {
+                        v.child(btn(t, Act::App(i, 0), "phone", "前台应用", Neutral, cx))
+                    });
             }
             let start = if s.state == State::Paused {
                 "继续"
             } else {
                 "开始采集"
             };
-            if active {
+            if s.pending() {
+                main = main.child(chip("处理中…", t.muted));
+            } else if active {
                 main = main
                     .child(btn(
                         t,
@@ -309,7 +359,9 @@ impl XPin {
                 } else {
                     line = line
                         .child(tool(t, Act::View(Overlay::Apps(i)), "list", "选择应用", cx))
-                        .child(tool(t, Act::App(i, 0), "phone", "前台应用", cx));
+                        .when(s.platform != "iOS" || s.is_demo(), |v| {
+                            v.child(tool(t, Act::App(i, 0), "phone", "前台应用", cx))
+                        });
                 }
                 body = body.child(line);
             }
@@ -327,14 +379,45 @@ impl XPin {
                                 .px(px(9.))
                                 .h(px(25.))
                                 .rounded(px(6.))
-                                .child(text(["自动", "SurfaceView", "BLAST"][s.layer], 12., t.text))
+                                .child(text(
+                                    if s.is_demo() {
+                                        ["自动", "SurfaceView", "BLAST"][s.layer]
+                                    } else if s.probe.as_ref().is_some_and(|p| !p.layer.is_empty())
+                                    {
+                                        "指定"
+                                    } else {
+                                        "自动"
+                                    },
+                                    12.,
+                                    t.text,
+                                ))
                                 .child(icon("down", 12., t.muted)),
                             Act::View(Overlay::Layer(i)),
                             cx,
                         )
                         .hover(move |v| v.bg(t.active)),
                     );
-                if single {
+                if single && !s.is_demo() {
+                    let detail = if !s.status.is_empty() {
+                        s.status.as_str()
+                    } else if let Some(p) = &s.probe
+                        && !p.layer.is_empty()
+                    {
+                        &p.layer
+                    } else if let Some(row) = s.line.rows.last()
+                        && !row.layer.is_empty()
+                    {
+                        &row.layer
+                    } else {
+                        "自动匹配目标应用的活跃图层"
+                    };
+                    layer = layer.child(
+                        text(detail.to_owned(), 12., t.muted)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    );
+                } else if single {
                     layer = layer
                         .child(
                             text(
@@ -643,8 +726,14 @@ impl XPin {
             ),
             _ if selected => "选区有效读数均值".into(),
             Metric::Fps => {
-                if s.imported {
-                    "应用呈现帧率".into()
+                if !s.is_demo() {
+                    if s.platform == "iOS" {
+                        "应用呈现帧率 · Core Animation".into()
+                    } else if s.platform == "Harmony" {
+                        "应用呈现帧率 · RenderService".into()
+                    } else {
+                        "应用呈现帧率 · SurfaceFlinger".into()
+                    }
                 } else {
                     format!(
                         "应用呈现帧率 · {}",
@@ -657,6 +746,9 @@ impl XPin {
                         }
                     )
                 }
+            }
+            Metric::Power if !s.is_demo() && !s.status.is_empty() && val.is_none() => {
+                s.status.clone()
             }
             Metric::Power => if line.dual {
                 "电池放电功率 · 已启用双电芯校正"
@@ -745,12 +837,13 @@ impl XPin {
             .child(strong("多机监控", 19., t.text))
             .child(text(
                 format!(
-                    "{} 台设备 · {} 台采集中 · 演示数据",
+                    "{} 台设备 · {} 台采集中{}",
                     visible,
                     phones
                         .iter()
                         .filter(|(_, s)| s.state == State::Running)
-                        .count()
+                        .count(),
+                    if self.demo { " · 演示数据" } else { "" }
                 ),
                 12.,
                 t.muted,
