@@ -1,0 +1,24 @@
+[package]
+name = "xpin-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "XPin cross-platform desktop frontend prototype"
+publish = false
+
+[[bin]]
+name = "XPin"
+path = "src/main.rs"
+
+[features]
+# Offscreen rendering of the same native window for visual checks.
+snapshot = ["gpui_platform/test-support"]
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+anyhow = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+chrono = "0.4"
+unicode-segmentation = "1"
+rust_xlsxwriter = "0.93"

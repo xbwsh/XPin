@@ -1,0 +1,11 @@
+/.build/
+/target/
+/dist/
+/preview-check/
+**/.DS_Store
+**/__pycache__/
+*.pyc
+*.jsonl
+*.jsonl.edits
+*.jsonl.export
+*.user
