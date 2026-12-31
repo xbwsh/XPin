@@ -17,6 +17,9 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 CACHE = HERE.parents[1] / ".build" / "devices"
+ANDROID = "https://dl.google.com/android/repository/platform-tools_r37.0.3-win.zip"
+ANDROID_SHA = "89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d"
+ADB_FILES = ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll", "NOTICE.txt", "source.properties")
 SDK = "https://repo.huaweicloud.com/openharmony/os/6.0-Release/ohos-sdk-windows_linux-public.tar.gz"
 SDK_SHA = "a315834ac133625efc912bd078f3e2b2550868d04aef1b5aa4f9679c8b3c9d8e"
 TOOLS = "windows/toolchains-windows-x64-6.0.0.47-Beta1.zip"
@@ -44,6 +47,22 @@ def fetch(url, sha, offline):
                     "--output", temp, url], check=True)
     verify(temp, sha).replace(archive)
     return archive
+
+
+def prepare_adb(folder, offline):
+    # Never collect an arbitrary SDK directory or the builder's .android keys.
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(fetch(ANDROID, ANDROID_SHA, offline)) as archive:
+        for name in ADB_FILES:
+            (folder / name).write_bytes(archive.read("platform-tools/" + name))
+    # Check the selected client with no external SDK on PATH. "version" does
+    # not start a server or open a device during packaging.
+    env = dict(os.environ, PATH=str(Path(os.environ["SystemRoot"]) / "System32"))
+    result = subprocess.check_output([folder / "adb.exe", "version"], cwd=folder,
+                                     env=env, timeout=15)
+    if b"Android Debug Bridge version 1.0.41" not in result or b"Version 37.0.3-" not in result:
+        raise RuntimeError("Unexpected bundled Android Debug Bridge version")
+    print("Verified bundled ADB 37.0.3 and Windows USB libraries")
 
 
 def prepare_hdc(folder, offline):
@@ -95,6 +114,7 @@ def package(output, files, offline):
     with tempfile.TemporaryDirectory(dir=CACHE, prefix="pkg-") as temp:
         staging = Path(temp)
         tools = staging / "tools"
+        prepare_adb(tools / "platform-tools", offline)
         prepare_hdc(tools / "openharmony", offline)
         prepare_ios(tools / "ios", offline, output / "IOSBridge.py")
         shutil.copyfile(HERE / "DEVICE-TOOLS.md", tools / "DEVICE-TOOLS.md")
@@ -113,6 +133,9 @@ def package(output, files, offline):
                     continue
                 bundle.write(file, relative.as_posix())
         with zipfile.ZipFile(archive) as bundle:
+            adb_members = {n for n in bundle.namelist() if n.startswith("tools/platform-tools/")}
+            if adb_members != {"tools/platform-tools/" + name for name in ADB_FILES}:
+                raise RuntimeError("Unexpected or missing files in the portable ADB directory")
             for name in bundle.namelist():
                 if name.startswith("tools/"):
                     bundle.extract(name, output)

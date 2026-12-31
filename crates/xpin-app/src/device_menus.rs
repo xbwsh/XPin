@@ -127,6 +127,13 @@ impl XPin {
                         .child(space())
                         .child(chip(status, color))
                 };
+                let adb = if disc.adb_bundled {
+                    "内置 ADB"
+                } else if disc.adb {
+                    "外部 ADB"
+                } else {
+                    "ADB"
+                };
                 let ios = match disc.apple_provider.as_str() {
                     "libimobiledevice" => "libimobiledevice",
                     "pymobiledevice3" => "pymobiledevice3",
@@ -145,7 +152,7 @@ impl XPin {
                         13.,
                         t.muted,
                     )))
-                    .child(channel("Android", "Android", "ADB", disc.adb))
+                    .child(channel("Android", "Android", adb, disc.adb))
                     .child(channel("HarmonyOS", "Harmony", "HDC", disc.hdc))
                     .child(channel("iOS", "iOS", ios, disc.apple))
                     .child(setting(

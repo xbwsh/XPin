@@ -62,7 +62,7 @@ namespace XPin
                     key = p.Key, platform = p.Value[0].Platform, name = p.Value[0].Name,
                     usb = p.Value.Any(d => !d.Wireless), wifi = p.Value.Any(d => d.Wireless)
                 }).ToArray(), notices, recorder = PerfSampler.RecorderAvailable,
-                adb = status.Adb, hdc = status.Hdc, apple = status.Apple,
+                adb = status.Adb, adb_bundled = status.AdbBundled, hdc = status.Hdc, apple = status.Apple,
                 apple_provider = status.AppleProvider, failed = status.Failed
             }, message);
         }

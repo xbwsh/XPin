@@ -67,6 +67,8 @@ pub struct Discovery {
     pub notices: Vec<String>,
     pub recorder: bool,
     pub adb: bool,
+    #[serde(default)]
+    pub adb_bundled: bool,
     pub hdc: bool,
     pub apple: bool,
     #[serde(default)]

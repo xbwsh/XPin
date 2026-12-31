@@ -16,6 +16,8 @@ namespace XPin
     public static partial class Tools
     {
         public static string ToolDirectory;
+        static readonly string BundledAdb = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+            @"tools\platform-tools\adb.exe");
         // A sampling tick can issue several shell commands. Search SDK
         // directories once per scan, then reuse the same HDC client.
         static volatile string scannedHdc;
@@ -73,8 +75,8 @@ namespace XPin
                     foreach (string dir in HdcFolders(folder)) yield return dir;
                     continue;
                 }
-                yield return folder;
                 if (tool == "adb") yield return Path.Combine(folder, "platform-tools");
+                yield return folder;
                 if (tool == "idevice_id" || tool == "ideviceinfo")
                 {
                     yield return Path.Combine(folder, "libimobiledevice");
@@ -109,10 +111,37 @@ namespace XPin
             }
         }
 
+        static bool IsBundledAdb(string file)
+        {
+            return String.Equals(Path.GetFullPath(file), BundledAdb, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string ValidAdb(string file)
+        {
+            if (IsBundledAdb(file))
+            {
+                foreach (string dependency in new[] { "AdbWinApi.dll", "AdbWinUsbApi.dll" })
+                    if (!File.Exists(Path.Combine(Path.GetDirectoryName(file), dependency)))
+                        throw new FileNotFoundException("内置 ADB 缺少 " + dependency +
+                            "，请完整解压 tools\\platform-tools 文件夹。");
+            }
+            return file;
+        }
+
         internal static string Find(string tool)
         {
             if (tool != "adb" && tool != "hdc" && tool != "idevice_id" && tool != "ideviceinfo")
                 throw new ArgumentException("不支持的设备工具。");
+            if (tool == "adb")
+            {
+                string adb = (Environment.GetEnvironmentVariable("XPIN_ADB") ?? "").Trim().Trim('"');
+                if (adb.Length != 0)
+                {
+                    if (Absolute(adb) && adb.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(adb))
+                        return ValidAdb(adb);
+                    throw new FileNotFoundException("请检查 XPIN_ADB，它必须指向 adb.exe 的绝对路径。");
+                }
+            }
             if (tool == "hdc")
             {
                 string hdc = (Environment.GetEnvironmentVariable("XPIN_HDC") ?? "").Trim().Trim('"');
@@ -132,6 +161,7 @@ namespace XPin
                 if (!Absolute(dir)) continue;
                 string file = Path.Combine(dir, tool + ".exe");
                 if (!File.Exists(file)) continue;
+                if (tool == "adb") return ValidAdb(file);
                 if (tool == "hdc")
                 {
                     if (dir.Equals(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"tools\openharmony"),
@@ -143,6 +173,8 @@ namespace XPin
             }
             if (tool == "hdc") throw new FileNotFoundException(
                 "未找到 hdc.exe。请使用完整便携包，或将 DevEco SDK 的 toolchains 目录放入 tools。");
+            if (tool == "adb") throw new FileNotFoundException(
+                "未找到 adb.exe。请完整解压便携包中的 tools\\platform-tools 文件夹。");
             throw new FileNotFoundException("未找到 " + tool + ".exe，请检查工具目录或 PATH。");
         }
 
@@ -168,12 +200,17 @@ namespace XPin
             return Execute(tool, args, token, timeoutMs, null);
         }
 
-        private static string Execute(string tool, string[] args, CancellationToken token, int timeoutMs, string input)
+        private static string Execute(string tool, string[] args, CancellationToken token, int timeoutMs, string input,
+            ScanStatus scan = null)
         {
             token.ThrowIfCancellationRequested();
             var elapsed = Stopwatch.StartNew();
             string path = Find(tool);
-            if (tool == "adb") CheckServer(path, token, timeoutMs);
+            if (tool == "adb")
+            {
+                if (scan != null) scan.AdbBundled = IsBundledAdb(path);
+                CheckServer(path, token, timeoutMs);
+            }
             string output = Invoke(path, args, token, timeoutMs - (int)elapsed.ElapsedMilliseconds, input);
             if (tool == "hdc" && args.Length == 2 && args[0] == "tconn" && PortRefused(false, output))
                 throw new PortClosed();
@@ -225,9 +262,13 @@ namespace XPin
                             String.IsNullOrWhiteSpace(output)) return error;
                         return output;
                     }
-                    if (tool.Equals("hdc.exe", StringComparison.OrdinalIgnoreCase) &&
-                        (child.ExitCode == unchecked((int)0xc0000135) || child.ExitCode == unchecked((int)0xc000007b)))
-                        throw new IOException("HDC 依赖缺失或架构错误。请保留同版本的 hdc.exe 和 libusb_shared.dll。");
+                    if (child.ExitCode == unchecked((int)0xc0000135) || child.ExitCode == unchecked((int)0xc000007b))
+                    {
+                        if (tool.Equals("hdc.exe", StringComparison.OrdinalIgnoreCase))
+                            throw new IOException("HDC 依赖缺失或架构错误。请保留同版本的 hdc.exe 和 libusb_shared.dll。");
+                        if (tool.Equals("adb.exe", StringComparison.OrdinalIgnoreCase))
+                            throw new IOException("ADB 依赖缺失或架构错误。请恢复同版本的 AdbWinApi.dll 和 AdbWinUsbApi.dll。");
+                    }
                     if (input != null) throw new IOException("配对失败，请检查配对地址和配对码。");
                     if (error.Length == 0) error = output.Trim();
                     if (error.Length > 240) error = error.Substring(0, 240);

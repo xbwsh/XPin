@@ -5,7 +5,7 @@ param(
     [switch]$Offline,
     [switch]$Test,
     [switch]$DirectOnly,
-    [switch]$WithDeviceTools,
+    [switch]$WithDeviceTools = $true,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist')
 )
 $ErrorActionPreference = 'Stop'
@@ -98,6 +98,8 @@ try {
         & python.exe -I -B .\platform\windows\prepare-device-tools.py @options @bundle
         if ($LASTEXITCODE -ne 0) { throw 'Device tools packaging failed.' }
     } else {
+        # A developer build must never replace the portable download.
+        $zip = Join-Path $destination 'XPin-Windows-x64-dev.zip'
         Compress-Archive -LiteralPath $bundle -DestinationPath $zip -Force
     }
     Write-Output "Built $destination\XPin.exe and $zip"

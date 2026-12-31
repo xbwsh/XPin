@@ -25,7 +25,7 @@ namespace XPin
 
     internal sealed class ScanStatus
     {
-        internal bool Adb, Hdc, Apple;
+        internal bool Adb, AdbBundled, Hdc, Apple;
         internal string AppleProvider = "";
         internal readonly List<string> Failed = new List<string>();
     }
@@ -172,8 +172,10 @@ namespace XPin
             var candidates = new List<Device>();
             var result = new List<Device>();
             scannedHdc = null;
+            // A new PC needs time for the loopback check and ADB's first server startup.
             status.Adb = Probe("Android", status, notices, () =>
-                candidates.AddRange(Targets("Android", Run("adb", new[] { "devices", "-l" }, token), notices)));
+                candidates.AddRange(Targets("Android",
+                    Execute("adb", new[] { "devices", "-l" }, token, 10000, null, status), notices)));
             status.Hdc = Probe("HarmonyOS", status, notices, () =>
                 candidates.AddRange(Targets("Harmony", Run("hdc", new[] { "list", "targets", "-v" }, token), notices)));
             if (includeIOS) status.Apple = Probe("iOS", status, notices, () =>

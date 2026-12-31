@@ -530,6 +530,7 @@ mod tests {
             .env("XPIN_DATA_DIR", &path)
             .env_remove("ADB_SERVER_SOCKET")
             .env_remove("XPIN_HDC")
+            .env_remove("XPIN_ADB")
             .env_remove("XPIN_IOS_PYTHON")
             .env_remove("XPIN_MOCK_WIFI_RUN")
             .env("ANDROID_ADB_SERVER_ADDRESS", "127.0.0.1")

@@ -17,7 +17,7 @@ def collector(root, case):
                XPIN_IOS_PYTHON=sys.executable, XPIN_TEST_APPLE=case,
                XPIN_TOOLS=str(root / "tools"), XPIN_DATA_DIR=str(root / "data"),
                ADB_SERVER_SOCKET="disabled-in-tests")
-    for key in ("XPIN_MOCK_WIFI_RUN", "XPIN_HDC"):
+    for key in ("XPIN_MOCK_WIFI_RUN", "XPIN_HDC", "XPIN_ADB"):
         env.pop(key, None)
     if case == "missing":
         env["XPIN_HDC"] = str(root / "missing" / "hdc.exe")

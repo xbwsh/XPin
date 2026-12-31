@@ -235,11 +235,59 @@ static class DeviceTests
         }
     }
 
+    static void TestAdbBundle(MockServer server)
+    {
+        string original = Tools.ToolDirectory;
+        string external = Tools.Find("adb");
+        string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"tools\platform-tools");
+        if (Directory.Exists(root)) throw new IOException("Use an empty fixture directory for the bundled ADB test.");
+        Directory.CreateDirectory(root);
+        string bundled = Path.Combine(root, "adb.exe");
+        string api = Path.Combine(root, "AdbWinApi.dll");
+        string usb = Path.Combine(root, "AdbWinUsbApi.dll");
+        try
+        {
+            // Only the mock CLI is executed. It has no native dependencies.
+            File.Copy(external, bundled);
+            Tools.ToolDirectory = null;
+            Reject<FileNotFoundException>(() => Tools.Find("adb"), "missing bundled AdbWinApi");
+            File.WriteAllText(api, "fixture");
+            Reject<FileNotFoundException>(() => Tools.Find("adb"), "missing bundled AdbWinUsbApi");
+            File.WriteAllText(usb, "fixture");
+            Check(Tools.Find("adb") == bundled, "bundled platform-tools precedes a loose adb.exe");
+            var status = new ScanStatus();
+            var devices = Tools.Discover(false, new List<string>(), Token, status);
+            Check(status.Adb && status.AdbBundled && devices.Any(d => d.Platform == "Android"),
+                "scan identifies the working bundled ADB");
+            server.Version = 39;
+            Reject<IOException>(() => Tools.Run("adb", new[] { "devices" }, Token), "bundled ADB protects a different server");
+            server.Version = 41;
+            Environment.SetEnvironmentVariable("XPIN_ADB", @"relative\adb.exe");
+            Reject<FileNotFoundException>(() => Tools.Find("adb"), "ADB rejects a relative override");
+            Environment.SetEnvironmentVariable("XPIN_ADB", external);
+            Check(Tools.Find("adb") == external, "explicit XPIN_ADB overrides the bundle");
+            Environment.SetEnvironmentVariable("XPIN_ADB", null);
+            Tools.ToolDirectory = original;
+            Check(Tools.Find("adb") == external, "explicit XPIN_TOOLS overrides the bundle");
+        }
+        finally
+        {
+            Tools.ToolDirectory = original;
+            Environment.SetEnvironmentVariable("XPIN_ADB", null);
+            server.Version = 41;
+            File.Delete(usb);
+            File.Delete(api);
+            File.Delete(bundled);
+            Directory.Delete(root);
+        }
+    }
+
     static int Main()
     {
         try
         {
             Environment.SetEnvironmentVariable("XPIN_HDC", null);
+            Environment.SetEnvironmentVariable("XPIN_ADB", null);
             Tools.ToolDirectory = AppDomain.CurrentDomain.BaseDirectory;
             foreach (string tool in new[] { "adb", "hdc", "idevice_id", "ideviceinfo" })
             {
@@ -255,6 +303,7 @@ static class DeviceTests
             Environment.SetEnvironmentVariable("XPIN_HDC", null);
             using (var server = new MockServer())
             {
+                TestAdbBundle(server);
                 Discover(false);
                 Discover(true);
                 const string endpoint = "192.168.1.2:5555";
