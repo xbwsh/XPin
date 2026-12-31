@@ -50,6 +50,13 @@ async fn render(out: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
         "small-analysis",
         "small-live",
         "small-connection",
+        "small-live-ios-install",
+        "small-live-ios-progress",
+        "small-live-ios-store",
+        "small-live-ios-stopped",
+        "small-live-ios-driver",
+        "small-live-ios-ready",
+        "small-live-ios-cancelled",
         "small-apps",
         "small-meter",
         "small-charge-ready",
@@ -231,6 +238,7 @@ fn prepare_live_case(app: &mut XPin, name: &str) {
     use xpin_device::Event;
     app.demo = false;
     app.hardware = Hardware::default();
+    app.apple = Default::default();
     app.work = [Desk::empty(Mode::Perf), Desk::empty(Mode::Charge)];
     if name == "live-empty" {
         return;
@@ -259,6 +267,39 @@ fn prepare_live_case(app: &mut XPin, name: &str) {
         )
         .unwrap();
     match name {
+        s if s.starts_with("small-live-ios-") => {
+            use xpin_device::apple::{Action, Outcome, Service, Status};
+            let disc = &mut app.hardware.discovery;
+            let service = match s {
+                "small-live-ios-ready" | "small-live-ios-driver" => Service::Running,
+                "small-live-ios-cancelled" | "small-live-ios-stopped" => Service::Stopped,
+                _ => Service::Missing,
+            };
+            disc.apple = service == Service::Running;
+            app.apple.status = Status {
+                service,
+                usb: Some(1),
+                problem: if s == "small-live-ios-driver" { 28 } else { 0 },
+            };
+            match s {
+                "small-live-ios-ready" => {
+                    disc.phones.push(xpin_device::Phone {
+                        key: "test".into(),
+                        name: "iPhone".into(),
+                        platform: "iOS".into(),
+                        usb: true,
+                        wifi: false,
+                    });
+                }
+                "small-live-ios-progress" => app.apple.working = Some(Action::Install),
+                "small-live-ios-store" => app.apple.feedback = Some(Ok(Outcome::Store)),
+                "small-live-ios-cancelled" => app.apple.feedback = Some(Ok(Outcome::Cancelled)),
+                "small-live-ios-driver" => app.dark = Some(true),
+                "small-live-ios-stopped" => app.index = 1,
+                _ => {}
+            }
+            app.overlay = Some(Overlay::AppleSetup);
+        }
         "small-apps" => {
             app.hardware.choices = (0..25).map(|i| format!("org.example.app{i}")).collect();
             app.overlay = Some(Overlay::Apps(0));

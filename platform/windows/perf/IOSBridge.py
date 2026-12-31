@@ -462,7 +462,7 @@ elif __name__ == "__main__":
         emit(Error=str(exc)[:200])
     except Exception as exc:
         if sys.argv[1] == "devices":
-            note = "无法连接 Apple 移动设备服务。请安装或启动「Apple 设备」或 iTunes，检查 USB 驱动。"
+            note = "无法连接 Apple 移动设备服务。请在「连接诊断」点击 iOS 查看服务和驱动状态。"
         elif sys.argv[1] in ("info", "status", "charge", "apps"):
             note = "请检查 iPhone 连接，解锁并确认信任电脑。"
         else:

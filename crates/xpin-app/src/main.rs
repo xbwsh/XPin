@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod analysis;
+mod apple_setup;
 mod capture;
 mod charging;
 mod chart;
@@ -28,6 +29,7 @@ enum Overlay {
     Switch,
     Appearance,
     Diagnostics,
+    AppleSetup,
     Manual,
     Wifi(usize),
     Apps(usize),
@@ -93,6 +95,7 @@ struct XPin {
     work: [Desk; 2],
     demo: bool,
     hardware: capture::Hardware,
+    apple: apple_setup::AppleSetup,
     index: usize,
     dark: Option<bool>,
     system_dark: bool,
@@ -155,6 +158,7 @@ impl XPin {
             work,
             demo,
             hardware: capture::Hardware::default(),
+            apple: apple_setup::AppleSetup::default(),
             index,
             dark: if has("--dark") {
                 Some(true)

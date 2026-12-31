@@ -162,7 +162,7 @@ impl XPin {
                     .child(rule(t.line)).child(help(t,concat!("XPin · GPUI   ",env!("CARGO_PKG_VERSION"))))
                     .child(help(t,if self.demo {"演示模式只在内存中运行，退出前可导出记录。"}else{"实测数据自动保存至本机。剪辑仅影响当前视图，可按 Ctrl + E 另存结果。"})))
             }
-            Overlay::Diagnostics=>("连接诊断",group()
+            Overlay::Diagnostics | Overlay::AppleSetup=>("连接诊断",group()
                 .child(row().gap(px(9.)).child(chip("模拟器运行中",t.green)).child(text(d.mode.title(),13.,t.text)))
                 .child(setting(t,"已连接的演示设备",format!("{} 台",d.connected())))
                 .child(setting(t,"模拟采集任务",format!("{} 个",d.live())))

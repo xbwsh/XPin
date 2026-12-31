@@ -7,7 +7,7 @@ XPin 在同一款桌面应用中提供性能和充电测试。两个工作区共
 ## Windows 快速开始
 
 1. 将完整的 `XPin-Windows-x64.zip` 解压到新目录。保持 `XPin.exe`、`XPin.Capture.exe`、`IOSBridge.py` 和 `tools` 在同一目录。运行环境为 Windows 10/11 x64、Direct3D 11、.NET Framework 4.8 和 Microsoft Visual C++ x64 运行库。
-2. 完整版内置 Android ADB、鸿蒙 HDC 和 iOS 桥接运行环境，无需另装 Android SDK、DevEco Studio 或 Python。使用 iPhone 需安装 Apple 移动设备服务。左下角「连接诊断」显示各平台的工具状态与设备数，可直接重新查找。
+2. 完整版内置 Android ADB、鸿蒙 HDC 和 iOS 桥接运行环境，无需另装 Android SDK、DevEco Studio 或 Python。接入 iPhone 或 iPad 后，XPin 会自动检查 Windows 的 Apple 服务和 USB 驱动。也可打开「连接诊断」点击 iOS 行查看详情。
 3. 用 USB 连接设备并在设备上允许调试或信任电脑。打开 `XPin.exe`，按需点击「查找设备」。同一台设备的 USB 和 Wi-Fi 连接会合并。
 4. 在性能页选择应用或填写包名。Android 和鸿蒙上也可以打开待测应用后直接点击「开始采集」，自动识别前台应用。点击左下角切换到充电测试。充电页的开始、暂停和结束可控制多台已连接设备。
 5. 点击「停止采集」或「结束测试」查看本地记录。退出应用会停止后台采集。演示模式仅在使用 `--demo` 时启用。
@@ -16,7 +16,7 @@ XPin 在同一款桌面应用中提供性能和充电测试。两个工作区共
 | --- | --- |
 | Android | 已内置 ADB。请在手机开发者选项中打开 USB 调试，连接数据线，解锁手机并允许此电脑调试。通过 SurfaceFlinger 采集呈现帧，支持选择图层、读图形增强状态、CPU、电量和电池温度。 |
 | HarmonyOS | 内置 OpenHarmony HDC，也支持 DevEco SDK。请在手机上启用 USB 调试并确认授权。通过 RenderService 读取目标应用帧，并读取设备电池服务和 CPU。 |
-| iOS | 安装「Apple 设备」或含 Apple Mobile Device Service 的 iTunes，解锁并信任电脑。完整版使用自带的 Python 和 pymobiledevice3，也兼容 libimobiledevice。查找设备、读取电量无需开发者映像。性能采集为实验性支持，详见 [iOS 指南](platform/windows/perf/IOS.md) 或便携包中的 `IOS.md`。 |
+| iOS | 缺少 Apple 服务时点击「自动安装」，已有可用服务时直接解锁并信任电脑。完整版使用自带的 Python 和 pymobiledevice3，也兼容 libimobiledevice。查找设备、读取电量无需开发者映像。性能采集为实验性支持，详见 [iOS 指南](platform/windows/perf/IOS.md) 或便携包中的 `IOS.md`。 |
 | USB 功率计 | 支持 POWER-Z KM003C 和 WinUSB 驱动。每台手机可绑定一个仪表。未绑定时记录设备可提供的电量与温度，功率、电流、电压留空。 |
 | 红外热像 | C200 Pro 的 USB 相机模式和支持 DirectShow 的 `ffmpeg.exe`。在「热像」中主动选择预览或录制，关闭面板即停止。录制保存原始温度矩阵和 CSV，时间轴独立于手机测试。 |
 
@@ -25,8 +25,8 @@ XPin 在同一款桌面应用中提供性能和充电测试。两个工作区共
 - 「可用 · 未连接」表示已成功查询该平台，目前没有可用的手机。「缺少工具」表示程序或依赖缺失。「连接异常」表示工具已运行但服务、驱动或调用异常。按下「重新查找」可原地更新结果。
 - Android 默认显示「内置 ADB」。保持 `tools\platform-tools` 中的 `adb.exe`、`AdbWinApi.dll` 和 `AdbWinUsbApi.dll` 同版本且同目录。电脑未识别 USB 设备时，请检查数据线、调试授权和[厂商 USB 驱动](https://developer.android.com/studio/run/oem-usb)。已有 ADB 服务时会先核对协议版本，不兼容时保留现有连接。需要指定其他版本时，可在启动前设置 `XPIN_ADB` 为可执行文件的绝对路径。随后依次查找 `XPIN_TOOLS`、内置工具、PATH 和 Android SDK。
 - 鸿蒙缺少 HDC 时，请确认 `tools\openharmony\hdc.exe` 和 `libusb_shared.dll` 同在。也可将 DevEco SDK 的整个 `toolchains` 文件夹放进 `tools`。有多个 SDK 时，启动前设置 `XPIN_HDC` 为所需 `hdc.exe` 的绝对路径。XPin 还检查 PATH、`HDC_SDK_PATH`、`DEVECO_SDK_HOME`、`OHOS_SDK_HOME` 及常用的 DevEco 安装位置。串口 `UART Ready` 不会被当作手机。
-- iOS 请确认 `tools\ios\python.exe` 和旁边的依赖完整。若未连接 Apple 服务，请先在「Apple 设备」或 iTunes 里确认能识别手机。开发者模式、映像或系统版本限制会单独提示，不影响读取电量。
-- 可使用程序旁的 `tools` 文件夹、`PATH` 或环境变量 `XPIN_TOOLS` 指向的绝对目录。设备驱动、Apple 服务和热像录制所需的 FFmpeg 按需另行准备。各项读数取决于系统版本、权限和运行状态。
+- iOS 连接面板会按实际情况提供「自动安装」「启动服务」或「安装驱动」。点击后才执行操作。XPin 优先通过 Microsoft Store 安装 [Apple 设备](https://apps.microsoft.com/detail/9np83lwlpz9k)，修复 USB 驱动时优先使用 Windows 本机驱动库。商店登录、许可、管理员授权和可选更新可能需要手动确认。完成后 XPin 会重新查找。遇到「缺少工具」时，请完整解压 `tools\ios` 目录。
+- 可使用程序旁的 `tools` 文件夹、`PATH` 或环境变量 `XPIN_TOOLS` 指向的绝对目录。其他厂商驱动和热像录制所需的 FFmpeg 按需另行准备。各项读数取决于系统版本、权限和运行状态。
 
 ### 无线连接与设备缓存
 

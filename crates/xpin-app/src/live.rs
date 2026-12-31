@@ -24,6 +24,7 @@ pub enum DeviceAct {
     Recorder(usize),
     Camera(bool),
     EndCamera,
+    Apple(xpin_device::apple::Action, xpin_device::apple::Status),
     OpenFolder,
     OpenTools,
 }
@@ -33,6 +34,7 @@ impl XPin {
         if let Err(e) = self.hardware.scan() {
             self.hardware.error = e.to_string();
         }
+        self.watch_apple(cx);
         cx.spawn(async move |weak, cx| {
             loop {
                 cx.background_executor()
@@ -111,6 +113,7 @@ impl XPin {
         let query = match menu {
             Overlay::Manual
             | Overlay::Diagnostics
+            | Overlay::AppleSetup
             | Overlay::Wifi(_)
             | Overlay::Reset(_)
             | Overlay::Thermal(_) => None,
@@ -122,6 +125,9 @@ impl XPin {
         };
         self.hardware.close_menu();
         self.overlay = Some(menu);
+        if matches!(menu, Overlay::AppleSetup) {
+            self.apple.prompted = self.apple.status.attached();
+        }
         if matches!(menu, Overlay::Apps(_) | Overlay::Manual) {
             self.clear_query(window, cx);
             self.hardware.pair = false;
@@ -151,6 +157,10 @@ impl XPin {
         let value = self.search.read(cx).text.trim().to_owned();
         let idx = self.index;
         match action {
+            DeviceAct::Apple(action, status) => {
+                self.setup_apple(action, status)?;
+                return Ok(());
+            }
             DeviceAct::Platform(harmony) => {
                 self.hardware.harmony = harmony;
                 self.hardware.pair = false;
@@ -275,7 +285,10 @@ impl XPin {
             }
             Act::Device(a) => self.act_on_device(a, window, cx)?,
             Act::Scan | Act::Connect(_) => {
-                if !matches!(self.overlay, Some(Overlay::Diagnostics)) {
+                if !matches!(
+                    self.overlay,
+                    Some(Overlay::Diagnostics | Overlay::AppleSetup)
+                ) {
                     self.overlay = None;
                     self.hardware.close_menu();
                 }

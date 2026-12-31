@@ -101,6 +101,7 @@ impl XPin {
         let h = &self.hardware;
         let disc = &h.discovery;
         let (title, mut body) = match menu {
+            Overlay::AppleSetup => ("iPhone 与 iPad 连接", self.apple_panel(cx)),
             Overlay::Diagnostics => {
                 let channel = |name: &str, platform: &str, tool: &str, ok: bool| {
                     let count = disc
@@ -134,11 +135,6 @@ impl XPin {
                 } else {
                     "ADB"
                 };
-                let ios = match disc.apple_provider.as_str() {
-                    "libimobiledevice" => "libimobiledevice",
-                    "pymobiledevice3" => "pymobiledevice3",
-                    _ => "Apple 移动设备",
-                };
                 let (summary, color) = if h.scanning != 0 {
                     ("正在查找", t.blue)
                 } else if !h.error.is_empty() {
@@ -154,7 +150,7 @@ impl XPin {
                     )))
                     .child(channel("Android", "Android", adb, disc.adb))
                     .child(channel("HarmonyOS", "Harmony", "HDC", disc.hdc))
-                    .child(channel("iOS", "iOS", ios, disc.apple))
+                    .child(self.apple_row(cx))
                     .child(setting(
                         t,
                         "Android 设备缓存",

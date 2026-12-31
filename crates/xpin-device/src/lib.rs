@@ -1,5 +1,7 @@
 //! Process boundary between GPUI and the Windows collectors. All pipe I/O runs
 //! outside the UI thread. Each operation and every sample carries a request ID.
+pub mod apple;
+
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
