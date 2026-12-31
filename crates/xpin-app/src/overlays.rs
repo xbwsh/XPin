@@ -159,7 +159,7 @@ impl XPin {
                     .child(setting(t,"打开本地记录",format!("{shortcut} + O")))
                     .child(setting(t,"另存当前记录或选区",format!("{shortcut} + E")))
                     .child(setting(t,"撤销剪辑",format!("{shortcut} + Z")))
-                    .child(rule(t.line)).child(help(t,"XPin · GPUI   0.2.0"))
+                    .child(rule(t.line)).child(help(t,concat!("XPin · GPUI   ",env!("CARGO_PKG_VERSION"))))
                     .child(help(t,if self.demo {"演示模式只在内存中运行，退出前可导出记录。"}else{"实测数据自动保存至本机。剪辑仅影响当前视图，可按 Ctrl + E 另存结果。"})))
             }
             Overlay::Diagnostics=>("连接诊断",group()

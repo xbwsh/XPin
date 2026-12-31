@@ -5,6 +5,7 @@ param(
     [switch]$Offline,
     [switch]$Test,
     [switch]$DirectOnly,
+    [switch]$WithDeviceTools,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist')
 )
 $ErrorActionPreference = 'Stop'
@@ -91,7 +92,14 @@ try {
     $zip = Join-Path $destination 'XPin-Windows-x64.zip'
     $bundle = @('XPin.exe','XPin.Capture.exe','IOSBridge.py','IOS.md','LICENSE','README.md') |
         ForEach-Object { Join-Path $destination $_ }
-    Compress-Archive -LiteralPath $bundle -DestinationPath $zip -Force
+    if ($WithDeviceTools) {
+        $options = @('--output', $destination)
+        if ($Offline) { $options += '--offline' }
+        & python.exe -I -B .\platform\windows\prepare-device-tools.py @options @bundle
+        if ($LASTEXITCODE -ne 0) { throw 'Device tools packaging failed.' }
+    } else {
+        Compress-Archive -LiteralPath $bundle -DestinationPath $zip -Force
+    }
     Write-Output "Built $destination\XPin.exe and $zip"
 } finally {
     Pop-Location

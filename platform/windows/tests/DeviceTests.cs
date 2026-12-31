@@ -239,6 +239,7 @@ static class DeviceTests
     {
         try
         {
+            Environment.SetEnvironmentVariable("XPIN_HDC", null);
             Tools.ToolDirectory = AppDomain.CurrentDomain.BaseDirectory;
             foreach (string tool in new[] { "adb", "hdc", "idevice_id", "ideviceinfo" })
             {
@@ -246,6 +247,12 @@ static class DeviceTests
                 if (!File.Exists(expected) || Tools.Find(tool) != expected) throw new Exception("Mock missing: " + tool);
             }
             Tools.SelfTest();
+            string hdc = Tools.Find("hdc");
+            Environment.SetEnvironmentVariable("XPIN_HDC", @"relative\hdc.exe");
+            Reject<FileNotFoundException>(() => Tools.Find("hdc"), "HDC rejects a relative override");
+            Environment.SetEnvironmentVariable("XPIN_HDC", hdc);
+            Check(Tools.Find("hdc") == hdc, "HDC accepts absolute override");
+            Environment.SetEnvironmentVariable("XPIN_HDC", null);
             using (var server = new MockServer())
             {
                 Discover(false);

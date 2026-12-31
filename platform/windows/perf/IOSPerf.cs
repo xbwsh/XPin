@@ -21,6 +21,9 @@ namespace XPin
             [DataMember] public string Error { get; set; }
             [DataMember] public string Note { get; set; }
             [DataMember] public string[] Apps { get; set; }
+            [DataMember] public bool Ready { get; set; }
+            [DataMember] public bool? External { get; set; }
+            [DataMember] public bool? Charging { get; set; }
             [DataMember] public double? Cpu { get; set; }
             [DataMember] public double? Fps { get; set; }
             [DataMember] public double? Power { get; set; }
@@ -37,20 +40,13 @@ namespace XPin
         bool disposed;
         public string Status { get; private set; }
 
-        public IOSPerf(Device device, string target) : this(device, target, false) { }
+        public IOSPerf(Device device, string target) : this(device, target, "sample") { }
 
-        IOSPerf(Device device, string target, bool list)
+        IOSPerf(Device device, string target, string action)
         {
-            if (!list && !Bundle(target)) throw new ArgumentException("请选择或填写有效的 iOS 应用标识。");
-            if (device.Platform != "iOS" || !Regex.IsMatch(device.Id ?? "",
-                @"\A(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{8}-[a-fA-F0-9]{16})\z"))
-                throw new ArgumentException("iOS 设备标识无效，请重新查找。");
-            string helper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "IOSBridge.py");
-            if (!File.Exists(helper)) throw new FileNotFoundException("请将 IOSBridge.py 放在程序同一目录。");
-            string command = "-X utf8 -B -P -u \"" + helper + "\" " + (list ? "apps" : "sample") + " " +
-                device.Id + (device.Wireless ? " Network" : " USB") + (list ? "" : " " + target);
-            var start = new ProcessStartInfo(Python(), command) {
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(helper),
+            if (action == "sample" && !Bundle(target)) throw new ArgumentException("请选择或填写有效的 iOS 应用标识。");
+            var start = new ProcessStartInfo(Tools.ApplePython(), Tools.AppleCommand(action, device, target)) {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
@@ -65,24 +61,37 @@ namespace XPin
             catch { Dispose(); throw; }
         }
 
-        static string Python()
+        public static IOSPerf OpenBattery(Device device)
         {
-            string custom = Environment.GetEnvironmentVariable("XPIN_IOS_PYTHON");
-            if (!String.IsNullOrWhiteSpace(custom))
+            return new IOSPerf(device, null, "charge");
+        }
+
+        // One paired lockdown session per charging run. Request exactly one
+        // fresh reading per tick. Never dequeue an older result after a timeout.
+        public Battery ReadBattery(CancellationToken token, int timeout)
+        {
+            var tick = Stopwatch.StartNew();
+            if (next != null)
             {
-                if (!Path.IsPathRooted(custom) || !File.Exists(custom))
-                    throw new FileNotFoundException("XPIN_IOS_PYTHON 必须指向 python.exe 的完整路径。");
-                return custom;
+                if (!next.Wait(timeout, token))
+                {
+                    if (idle.Elapsed.TotalSeconds > 12) throw new TimeoutException("iOS 电池服务连接超时。");
+                    return null;
+                }
+                if (!Decode(next.GetAwaiter().GetResult()).Ready) throw new IOException("iOS 电池服务不可用。");
+                next = null;
             }
-            foreach (var path in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
-            {
-                var dir = path.Trim().Trim('"');
-                if (dir.Length == 0 || dir.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !Path.IsPathRooted(dir) ||
-                    dir.EndsWith(@"\Microsoft\WindowsApps", StringComparison.OrdinalIgnoreCase)) continue;
-                string exe = Path.Combine(dir, "python.exe");
-                if (File.Exists(exe)) return exe;
-            }
-            throw new FileNotFoundException("iOS 性能测试需要 Python 和 pymobiledevice3，详见 IOS.md。");
+            int remaining = timeout - (int)tick.ElapsedMilliseconds;
+            if (remaining < 1) return null;
+            token.ThrowIfCancellationRequested();
+            process.StandardInput.WriteLine("read");
+            var reply = process.StandardOutput.ReadLineAsync();
+            if (!reply.Wait(remaining, token)) throw new TimeoutException("iOS 电量读取超时，请检查连接。");
+            var row = Decode(reply.GetAwaiter().GetResult());
+            return new Battery {
+                Level = row.Battery >= 0 && row.Battery <= 100 ? row.Battery : null,
+                Charging = row.Charging, External = row.External
+            };
         }
 
         static bool Bundle(string value)
@@ -107,7 +116,7 @@ namespace XPin
         {
             if (!list) return new List<string>();
             token.ThrowIfCancellationRequested();
-            using (var client = new IOSPerf(device, null, true))
+            using (var client = new IOSPerf(device, null, "apps"))
             {
                 if (!client.next.Wait(25000, token)) throw new TimeoutException("读取应用列表超时，请解锁 iPhone 后重试。");
                 var apps = Decode(client.next.GetAwaiter().GetResult()).Apps;

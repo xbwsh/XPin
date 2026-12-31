@@ -251,8 +251,9 @@ fn prepare_live_case(app: &mut XPin, name: &str) {
                 "",
                 json!({"phones":[{
         "key":"fixture","name":"Android 测试设备","platform":"Android","usb":true,"wifi":true
-    }],"notices":["未找到 hdc.exe，请检查工具目录或 PATH。"],"recorder":true,
-        "adb":true,"hdc":false,"apple":false}),
+    }],"notices":if name == "small-connection" {vec!["HarmonyOS · 未找到 hdc.exe。请使用完整便携包，或将 DevEco SDK 的 toolchains 目录放入 tools。","iOS · 无法连接 Apple 移动设备服务。请检查 USB 驱动。"]} else {vec![]},"recorder":true,
+        "adb":true,"hdc":name != "small-connection","apple":name != "small-connection",
+        "apple_provider":"pymobiledevice3","failed":["iOS"]}),
             ),
             &mut app.work,
         )

@@ -10,6 +10,7 @@ namespace XPin
     {
         private readonly Device device;
         private PowerZ meter;
+        private IOSPerf apple;
         private string meterError;
 
         public ChargeSampler(Device device, string target)
@@ -36,6 +37,12 @@ namespace XPin
                 case "Harmony":
                     return Battery.Harmony(Tools.Shell(device, "hidumper -s BatteryService -a -i", token, timeout));
                 case "iOS":
+                    if (device.AppleBridge)
+                    {
+                        if (apple == null) apple = IOSPerf.OpenBattery(device);
+                        try { return apple.ReadBattery(token, timeout); }
+                        catch { apple.Dispose(); apple = null; throw; }
+                    }
                     const string domain = "com.apple.mobile.battery";
                     var args = device.Wireless ? new[] { "-n", "-u", device.Id, "-q", domain }
                                                : new[] { "-u", device.Id, "-q", domain };
@@ -75,7 +82,8 @@ namespace XPin
                 {
                     // Do not reuse the same path: another meter may be plugged into that port.
                     meterError = ex.Message;
-                    Dispose();
+                    meter.Dispose();
+                    meter = null;
                 }
             }
 
@@ -86,10 +94,15 @@ namespace XPin
                 // time of each observation so USB integration excludes command latency.
                 int timeout = meter == null ? 3000 : Math.Max(1, 950 - (int)(1000 * (Now() - start)));
                 var battery = ReadBattery(token, timeout);
-                sample.Battery = battery.Level;
-                sample.Temperature = battery.Temperature;
-                if (battery.Level.HasValue) sample.BatterySeconds = Now();
-                sample.Note = State(battery);
+                if (battery == null)
+                    sample.Note = "正在连接 iOS 电池服务…";
+                else
+                {
+                    sample.Battery = battery.Level;
+                    sample.Temperature = battery.Temperature;
+                    if (battery.Level.HasValue) sample.BatterySeconds = Now();
+                    sample.Note = State(battery);
+                }
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -103,6 +116,11 @@ namespace XPin
 
         public void Dispose()
         {
+            if (apple != null)
+            {
+                apple.Dispose();
+                apple = null;
+            }
             if (meter != null)
             {
                 meter.Dispose();

@@ -1,26 +1,33 @@
-# Windows 上的 iPhone 性能采集
+# Windows 上的 iPhone 连接、充电与性能采集
 
-此功能为可选的实验性支持。采集程序使用 Windows 版 Python 和 pymobiledevice3，适用于能提供 Instruments 服务的 iOS 16.x 或 17.4 及以上设备。iOS 17.0 至 17.3 的开发者连接方式暂未接入。已做协议和模拟数据测试，尚未在 Windows 上用真机验证。Android 和 HarmonyOS 测试无需安装以下依赖。
+完整版附有独立的 Python 3.12 和 pymobiledevice3。无需安装系统 Python 或额外下载 `idevice_id.exe`。只有性能采集依赖 Instruments 服务，支持 iOS 16.x 或 17.4 及以上，iOS 17.0 至 17.3 暂不支持性能采集。已检查 Windows 服务连接、协议与模拟数据，尚未在 Windows 上用 iPhone 真机完成全流程验证。
 
-## 准备
+## 设备识别与充电
 
-1. 安装 Apple Devices 或含 Apple Mobile Device Service 的桌面版 iTunes。用 USB 连接手机，解锁并确认信任电脑。准备 Windows 版 libimobiledevice，将 `idevice_id.exe`、`ideviceinfo.exe` 及其所需 DLL 放到 XPin 的 `tools` 子目录、PATH 或 `XPIN_TOOLS` 指向的文件夹中。
-2. 在手机「设置 → 隐私与安全性」开启开发者模式，按手机提示完成启用。采集程序不会替你更改手机设置、安装驱动或申请管理员权限。
-3. 安装 64 位 Python 3.12。进入解压后的应用目录，在 PowerShell 中创建隔离环境，安装匹配的依赖并指定解释器。此处的环境变量只对当前 PowerShell 和从它启动的进程生效。
+1. 安装「Apple 设备」或含 Apple Mobile Device Service 的桌面版 iTunes。用支持数据传输的 USB 线连接设备，解锁，在电脑和手机上确认信任。先确认 Apple 软件可以显示手机。
+2. 保持 `XPin.exe`、`XPin.Capture.exe`、`IOSBridge.py` 和 `tools` 同目录。双击运行 XPin，在「连接诊断」点击「重新查找」。iOS 通道已可用但没有手机时，请检查线缆、驱动和信任。提示工具缺失时，请重新完整解压。
+3. 切换到充电测试，查看电量和供电状态。输入功率、电流、电压需要另行绑定功率计。仅充电或读取应用列表无需开发者映像。
+
+兼容已有 Windows 版 libimobiledevice。将 `idevice_id.exe`、`ideviceinfo.exe` 及所需 DLL 放到 `tools`、PATH 或 `XPIN_TOOLS` 指向的文件夹中即可。未配置或缺少其中一个工具时可直接使用内置桥接。
+
+## 额外准备性能采集
+
+在手机「设置 → 隐私与安全性」开启开发者模式，按手机提示完成启用。XPin 只读取状态，不会更改设置、安装驱动或自动挂载映像。
+
+已有对应版本的开发者映像可直接使用。如需准备，先只连接一台受信任的 iPhone，在应用目录打开 PowerShell 执行以下命令。准备映像可能联网下载文件、向 Apple 请求签发并在手机上挂载。设备重启后可能需要重新操作。
+
+```powershell
+.\tools\ios\python.exe -I -B -m pymobiledevice3 mounter auto-mount
+```
+
+### 不带工具的开发版
+
+使用 64 位 Python 3.12 在程序目录准备独立环境，XPin 会自动识别 `.venv-ios`。若需使用其他位置的解释器，可将 `XPIN_IOS_PYTHON` 设为 `python.exe` 的绝对路径。该变量优先级最高，旧配置错误时请清除。开发版挂载映像时使用对应的解释器。
 
 ```powershell
 py -3.12 -m venv .venv-ios
-$env:XPIN_IOS_PYTHON = (Resolve-Path .\.venv-ios\Scripts\python.exe).Path
-& $env:XPIN_IOS_PYTHON -m pip install pymobiledevice3==11.85.0
+.\.venv-ios\Scripts\python.exe -m pip install pymobiledevice3==11.85.0
 ```
-
-4. 确保手机上已挂载对应版本的 Apple 开发者映像。已有映像可以直接使用。如需准备，可在连接单台受信任的 iPhone 后手动执行下面的命令。准备映像时可能需要联网下载文件、向 Apple 请求签发并在手机上挂载，重启手机后可能需要重新操作。应用本身不会自动挂载或卸载。
-
-```powershell
-& $env:XPIN_IOS_PYTHON -m pymobiledevice3 mounter auto-mount
-```
-
-5. 保持 `IOSBridge.py` 与应用程序在同一目录，用同一 PowerShell 启动 `.\XPin.exe`。如需双击启动，可在 Windows 用户环境变量中持久设置 `XPIN_IOS_PYTHON`，或将装有上述依赖的 `python.exe` 加入 PATH。
 
 ## 采集与数据口径
 
@@ -28,8 +35,8 @@ $env:XPIN_IOS_PYTHON = (Resolve-Path .\.venv-ios\Scripts\python.exe).Path
 
 - 帧率来自 CoreProfile V2 中归属于所选 PID 的呈现事件。程序核对线程归属、前台状态与设备时钟，预热时至少验证两个有效窗口。切后台、进程变化或追踪丢包后重新核验。缺失字段、无有效呈现事件时保留空值，不会拿整机刷新率补齐。1% Low 使用实际帧间隔。
 - CPU 使用 Sysmontap 的整机总负载除以 CPU 数。功耗使用电池侧电压与瞬时电流估算，外接供电、充电中或状态不明时留空。电池诊断权限及字段由系统决定。
-- 如果找不到设备，请先检查信任、驱动和 libimobiledevice 路径。如果能读取应用但采集超时，请检查开发者模式、映像和 USB 连接，关闭正在使用 Instruments 追踪的其他程序。通道中断后请停止并重新开始测试。
+- 如果能读取应用但采集超时，请检查开发者模式、映像和 USB 连接，关闭正在使用 Instruments 追踪的其他程序。通道中断后请停止并重新开始测试。
 
 ## 离线测试
 
-在应用目录运行 `python -B IOSBridge.py --self-test` 验证模拟帧记录、进程隔离与电池功率。此测试不需要手机或第三方库。C# 侧 JSON 字段与重复时间戳检查已包含在 Windows 构建的 `-Test` 中。
+在完整版应用目录运行 `.\tools\ios\python.exe -I -B IOSBridge.py --check` 检查依赖加载，正常会返回 `{"Ready":true}`。使用 `--self-test` 可验证模拟帧记录、进程隔离与电池功率。两项检查都不访问手机。

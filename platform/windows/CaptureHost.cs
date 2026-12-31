@@ -33,16 +33,11 @@ namespace XPin
             return key;
         }
 
-        static bool Available(string tool)
-        {
-            try { Tools.Find(tool); return true; }
-            catch (FileNotFoundException) { return false; }
-        }
-
         void Scan(Request r, Device connected = null)
         {
             var notices = new List<string>();
-            var found = Tools.Discover(true, notices, shutdown);
+            var status = new ScanStatus();
+            var found = Tools.Discover(true, notices, shutdown, status);
             string preferred = "";
             string message = "";
             if (connected != null)
@@ -67,8 +62,8 @@ namespace XPin
                     key = p.Key, platform = p.Value[0].Platform, name = p.Value[0].Name,
                     usb = p.Value.Any(d => !d.Wireless), wifi = p.Value.Any(d => d.Wireless)
                 }).ToArray(), notices, recorder = PerfSampler.RecorderAvailable,
-                adb = Available("adb"), hdc = Available("hdc"),
-                apple = Available("idevice_id") && Available("ideviceinfo")
+                adb = status.Adb, hdc = status.Hdc, apple = status.Apple,
+                apple_provider = status.AppleProvider, failed = status.Failed
             }, message);
         }
 

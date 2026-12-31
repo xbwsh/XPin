@@ -6,8 +6,8 @@ XPin 在同一款桌面应用中提供性能和充电测试。两个工作区共
 
 ## Windows 快速开始
 
-1. 完整解压 `XPin-Windows-x64.zip`，保持 `XPin.exe`、`XPin.Capture.exe` 和 `IOSBridge.py` 在同一目录。运行环境为 Windows 10/11 x64、Direct3D 11、.NET Framework 4.8 和 Microsoft Visual C++ x64 运行库。
-2. 为需要测试的平台准备设备工具。应用在启动时查找设备，可点左下角「连接诊断」查看可用工具和授权提示。
+1. 将完整的 `XPin-Windows-x64.zip` 解压到新目录。保持 `XPin.exe`、`XPin.Capture.exe`、`IOSBridge.py` 和 `tools` 在同一目录。运行环境为 Windows 10/11 x64、Direct3D 11、.NET Framework 4.8 和 Microsoft Visual C++ x64 运行库。
+2. 完整版已带 HDC 和 iOS 桥接运行环境。Android 需准备 ADB，iPhone 需安装 Apple 移动设备服务。左下角「连接诊断」显示每个平台的工具状态与设备数，可直接重新查找。
 3. 用 USB 连接设备并在设备上允许调试或信任电脑。打开 `XPin.exe`，按需点击「查找设备」。同一台设备的 USB 和 Wi-Fi 连接会合并。
 4. 在性能页选择应用或填写包名。Android 和鸿蒙上也可以打开待测应用后直接点击「开始采集」，自动识别前台应用。点击左下角切换到充电测试。充电页的开始、暂停和结束可控制多台已连接设备。
 5. 点击「停止采集」或「结束测试」查看本地记录。退出应用会停止后台采集。演示模式仅在使用 `--demo` 时启用。
@@ -15,12 +15,17 @@ XPin 在同一款桌面应用中提供性能和充电测试。两个工作区共
 | 平台或选件 | 环境与读数 |
 | --- | --- |
 | Android | Android Platform-Tools 中的 `adb.exe` 及其 DLL。通过 SurfaceFlinger 采集呈现帧，支持选择图层、读图形增强状态、CPU、电量和电池温度。 |
-| HarmonyOS | DevEco 的 `hdc.exe` 及其依赖。通过 RenderService 读取目标应用帧，并读取设备电池服务和 CPU。 |
-| iOS | Apple 移动设备服务与 libimobiledevice 的 `idevice_id.exe`、`ideviceinfo.exe`。性能采集为实验性支持，另需 Python、pymobiledevice3 及开发者服务，详见 [iOS 指南](platform/windows/perf/IOS.md) 或便携包中的 `IOS.md`。 |
+| HarmonyOS | 内置 OpenHarmony HDC，也支持 DevEco SDK。请在手机上启用 USB 调试并确认授权。通过 RenderService 读取目标应用帧，并读取设备电池服务和 CPU。 |
+| iOS | 安装「Apple 设备」或含 Apple Mobile Device Service 的 iTunes，解锁并信任电脑。完整版使用自带的 Python 和 pymobiledevice3，也兼容 libimobiledevice。查找设备、读取电量无需开发者映像。性能采集为实验性支持，详见 [iOS 指南](platform/windows/perf/IOS.md) 或便携包中的 `IOS.md`。 |
 | USB 功率计 | 支持 POWER-Z KM003C 和 WinUSB 驱动。每台手机可绑定一个仪表。未绑定时记录设备可提供的电量与温度，功率、电流、电压留空。 |
 | 红外热像 | C200 Pro 的 USB 相机模式和支持 DirectShow 的 `ffmpeg.exe`。在「热像」中主动选择预览或录制，关闭面板即停止。录制保存原始温度矩阵和 CSV，时间轴独立于手机测试。 |
 
-外部设备工具和驱动不随包分发。可使用程序旁的 `tools` 文件夹、`PATH` 或环境变量 `XPIN_TOOLS` 指向的目录。只需准备本次使用的平台和仪器。设备是否提供特定指标取决于系统版本、权限和运行状态。
+### 连接诊断
+
+- 「可用 · 未连接」表示已成功查询该平台，目前没有可用的手机。「缺少工具」表示程序或依赖缺失。「连接异常」表示工具已运行但服务、驱动或调用异常。按下「重新查找」可原地更新结果。
+- 鸿蒙缺少 HDC 时，请确认 `tools\openharmony\hdc.exe` 和 `libusb_shared.dll` 同在。也可将 DevEco SDK 的整个 `toolchains` 文件夹放进 `tools`。有多个 SDK 时，启动前设置 `XPIN_HDC` 为所需 `hdc.exe` 的绝对路径。XPin 还检查 PATH、`HDC_SDK_PATH`、`DEVECO_SDK_HOME`、`OHOS_SDK_HOME` 及常用的 DevEco 安装位置。串口 `UART Ready` 不会被当作手机。
+- iOS 请确认 `tools\ios\python.exe` 和旁边的依赖完整。若未连接 Apple 服务，请先在「Apple 设备」或 iTunes 里确认能识别手机。开发者模式、映像或系统版本限制会单独提示，不影响读取电量。
+- 可使用程序旁的 `tools` 文件夹、`PATH` 或环境变量 `XPIN_TOOLS` 指向的绝对目录。驱动、Apple 服务、ADB 和 FFmpeg 需按需另行准备。各项读数取决于系统版本、权限和运行状态。
 
 ### 无线连接与设备缓存
 
@@ -40,11 +45,13 @@ XPin 在同一款桌面应用中提供性能和充电测试。两个工作区共
 
 ```powershell
 git switch dev
-.\build-windows.ps1 -Test
+.\build-windows.ps1 -Test -WithDeviceTools
 .\dist\XPin.exe
 ```
 
-使用稳定版 Rust MSVC、Visual Studio C++ x64 工具链和包含 fxc.exe、rc.exe 的 Windows SDK。在 x64 Developer PowerShell 中执行。脚本使用 Windows 自带的 .NET Framework C# 编译器，将程序、采集进程和说明文件打入 `dist\XPin-Windows-x64.zip`。可用 `-OutputDirectory` 指定输出目录。
+使用稳定版 Rust MSVC、Visual Studio C++ x64 工具链和包含 fxc.exe、rc.exe 的 Windows SDK。在 x64 Developer PowerShell 中执行。脚本使用 Windows 自带的 .NET Framework C# 编译器，输出 `dist\XPin-Windows-x64.zip`。可用 `-OutputDirectory` 指定空目录。
+
+完整版构建使用 `-WithDeviceTools`，另需 64 位 Python 3.12、pip、curl.exe 和 tar.exe。首次需要联网下载 [OpenHarmony 6.0 SDK](https://repo.huaweicloud.com/openharmony/os/6.0-Release/)（约 2.3 GiB）、Python 嵌入版和锁定版本的 wheel。脚本校验 SHA-256，缓存放在 `.build/devices`。仅提取 HDC、USB 库和许可文件，iOS 运行环境独立打包，无需在用户电脑上安装 Python。缓存齐备后可加 `-Offline`。不传 `-WithDeviceTools` 可快速生成不带工具的开发版。工具来源见 [组件说明](platform/windows/DEVICE-TOOLS.md)。
 
 Android 缓存组件的构建依赖 JDK 17+、Android SDK Platform 26+ 与包含 D8 的 Build Tools。可设置 `JAVA_HOME`、`ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。缺少工具时自动构建直接采样版，也可传入 `-DirectOnly`。只有本地已经准备好 `.build/gpui` 工具链缓存时才使用 `-LocalTools -Offline`。
 
@@ -61,7 +68,7 @@ cargo test --locked --workspace
 cargo run --locked --features snapshot -- --snapshots preview-check
 ```
 
-Windows 的 `-Test` 还会运行采集器自测、设备身份与无线切换测试、热像归档测试，以及使用隔离设备工具的跨进程测试。渲染检查需要可用的图形环境和未创建的输出目录，不访问真实设备。可用 `XPIN_TEST_INPUTS` 明确指定本地样本，再执行 `cargo test --locked -p xpin-core inspect_local_journal -- --ignored` 做只读回放。
+Windows 的 `-Test` 还会运行采集器自测、设备身份与无线切换测试、热像归档测试，以及使用隔离设备工具的跨进程测试。构建机装有 Python 时还会测试缺失 libimobiledevice、iOS 通道切换、设备信任、电量连续读取和开发者服务诊断。渲染检查需要可用的图形环境和未创建的输出目录，不访问真实设备。可用 `XPIN_TEST_INPUTS` 明确指定本地样本，再执行 `cargo test --locked -p xpin-core inspect_local_journal -- --ignored` 做只读回放。
 
 | 位置 | 职责 |
 | --- | --- |

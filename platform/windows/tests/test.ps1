@@ -23,6 +23,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not build device tests.' }
 & "$bin\DeviceTests.exe"
 if ($LASTEXITCODE -ne 0) { throw 'Device tests failed.' }
 Write-Output 'Device, identity, wireless confirmation and cancellation tests passed.'
+$python = Get-Command python.exe -ErrorAction SilentlyContinue
+if ($python -and $python.Source -notmatch '\\Microsoft\\WindowsApps\\') {
+    & $python.Source -I -X utf8 -B (Join-Path $PSScriptRoot 'test_apple.py') $collectorPath $bin
+    if ($LASTEXITCODE -ne 0) { throw 'Apple bridge integration tests failed.' }
+    & $python.Source -I -X utf8 -B (Join-Path (Split-Path $collectorPath) 'IOSBridge.py') --self-test
+    if ($LASTEXITCODE -ne 0) { throw 'iOS frame analysis tests failed.' }
+} else {
+    Write-Warning 'Python unavailable. Skipping Apple bridge integration tests.'
+}
 $thermal = (Get-ChildItem -File -Filter '*.cs' -LiteralPath (Join-Path $PSScriptRoot '..\thermal')).FullName
 & $csc @opts "/out:$bin\ThermalTests.exe" /r:System.Runtime.Serialization.dll /r:System.IO.Compression.dll $files $thermal (Join-Path $PSScriptRoot 'ThermalTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Could not build thermal tests.' }

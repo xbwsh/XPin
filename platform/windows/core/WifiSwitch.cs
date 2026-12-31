@@ -81,17 +81,20 @@ namespace XPin
         {
             if (route.Serial != serial || !ValidId(serial)) throw new IOException("设备身份已变化，请重新查找。");
             var candidate = new Device { Id = route.Id, Platform = route.Platform, Name = route.Name,
-                Serial = serial, Wireless = route.Wireless, Transport = route.Transport };
+                Serial = serial, Wireless = route.Wireless, Transport = route.Transport, AppleBridge = route.AppleBridge };
             Describe(candidate, token);
             return candidate;
         }
 
         static Device AppleWifi(Device source, CancellationToken token)
         {
+            var routes = source.AppleBridge ? BridgeTargets(token) : null;
             if (source.Id != source.Serial ||
-                !AppleTargets(false, Run("idevice_id", new[] { "-l" }, token)).Any(d => d.Id == source.Id))
+                !(routes == null ? AppleTargets(false, Run("idevice_id", new[] { "-l" }, token)) :
+                    routes.Where(d => !d.Wireless)).Any(d => d.Id == source.Id))
                 throw new IOException("未找到原来的 iPhone 或 iPad，请连接 USB 并信任这台电脑。");
-            var wifi = AppleTargets(true, Run("idevice_id", new[] { "-n" }, token)).FirstOrDefault(d => d.Id == source.Id);
+            var wifi = (routes == null ? AppleTargets(true, Run("idevice_id", new[] { "-n" }, token)) :
+                routes.Where(d => d.Wireless)).FirstOrDefault(d => d.Id == source.Id);
             if (wifi == null)
                 throw new IOException("请在 Windows 的 Apple 设备或 iTunes 中启用这台设备的 Wi-Fi 同步，保持同一局域网后重试。");
             Describe(wifi, token);

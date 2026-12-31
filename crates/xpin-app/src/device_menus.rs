@@ -23,15 +23,14 @@ impl XPin {
             "正在检查 Android、鸿蒙和 iOS 调试通道…"
         } else if !h.error.is_empty() {
             &h.error
-        } else if let Some(issue) = h
-            .discovery
-            .notices
-            .iter()
-            .find(|note| !note.starts_with("未找到"))
-        {
+        } else if let Some(issue) = h.discovery.notices.iter().find(|note| {
+            !(note.starts_with("Android · ") && !h.discovery.adb
+                || note.starts_with("HarmonyOS · ") && !h.discovery.hdc
+                || note.starts_with("iOS · ") && !h.discovery.apple)
+        }) {
             issue
         } else if !h.discovery.adb && !h.discovery.hdc && !h.discovery.apple {
-            "请将对应平台的设备工具放入程序旁的 tools 目录，或将工具目录加入 PATH。"
+            "暂时没有可用的设备通道。打开「连接诊断」查看工具和驱动状态。"
         } else {
             "用 USB 连接手机，解锁并允许调试或信任这台电脑。也可以手动连接已授权的无线设备。"
         };
@@ -103,28 +102,52 @@ impl XPin {
         let disc = &h.discovery;
         let (title, mut body) = match menu {
             Overlay::Diagnostics => {
-                let ready = |ok: bool| if ok { "已找到" } else { "未找到" };
+                let channel = |name: &str, platform: &str, tool: &str, ok: bool| {
+                    let count = disc
+                        .phones
+                        .iter()
+                        .filter(|p| p.platform == platform)
+                        .count();
+                    let (status, color) = if h.scanning != 0 {
+                        ("检查中".to_owned(), t.muted)
+                    } else if !h.error.is_empty() {
+                        ("未完成检查".to_owned(), t.muted)
+                    } else if ok && count > 0 {
+                        (format!("已连接 {count} 台"), t.green)
+                    } else if ok {
+                        ("可用 · 未连接".to_owned(), t.blue)
+                    } else if disc.failed.iter().any(|s| s == name) {
+                        ("连接异常".to_owned(), t.amber)
+                    } else {
+                        ("缺少工具".to_owned(), t.amber)
+                    };
+                    row()
+                        .h(px(32.))
+                        .child(text(format!("{name}  ·  {tool}"), 13., t.text))
+                        .child(space())
+                        .child(chip(status, color))
+                };
+                let ios = match disc.apple_provider.as_str() {
+                    "libimobiledevice" => "libimobiledevice",
+                    "pymobiledevice3" => "pymobiledevice3",
+                    _ => "Apple 移动设备",
+                };
+                let (summary, color) = if h.scanning != 0 {
+                    ("正在查找", t.blue)
+                } else if !h.error.is_empty() {
+                    ("查找失败", t.red)
+                } else {
+                    ("查找完成", t.green)
+                };
                 let mut b = group()
-                    .child(
-                        row()
-                            .gap(px(8.))
-                            .child(chip(
-                                if h.bridge.is_some() {
-                                    "采集程序已连接"
-                                } else {
-                                    "采集程序离线"
-                                },
-                                if h.bridge.is_some() { t.green } else { t.red },
-                            ))
-                            .child(text(
-                                format!("已连接 {} 台设备", d.connected()),
-                                13.,
-                                t.muted,
-                            )),
-                    )
-                    .child(setting(t, "Android  ·  ADB", ready(disc.adb)))
-                    .child(setting(t, "HarmonyOS  ·  HDC", ready(disc.hdc)))
-                    .child(setting(t, "iOS  ·  libimobiledevice", ready(disc.apple)))
+                    .child(row().gap(px(8.)).child(chip(summary, color)).child(text(
+                        format!("已连接 {} 台设备", d.connected()),
+                        13.,
+                        t.muted,
+                    )))
+                    .child(channel("Android", "Android", "ADB", disc.adb))
+                    .child(channel("HarmonyOS", "Harmony", "HDC", disc.hdc))
+                    .child(channel("iOS", "iOS", ios, disc.apple))
                     .child(setting(
                         t,
                         "Android 设备缓存",
@@ -139,17 +162,19 @@ impl XPin {
                 if !h.error.is_empty() {
                     log = log.child(help(t, h.error.clone()));
                 }
+                for line in &disc.notices {
+                    log = log.child(help(t, line.clone()));
+                }
                 for s in &d.devices {
                     if !s.status.is_empty() {
                         log = log.child(help(t, format!("{} · {}", s.device, s.status)));
                     }
                 }
-                for line in &disc.notices {
-                    log = log.child(help(t, line.clone()));
-                }
                 b = b.child(log.max_h(px(115.)).id("tool-notices").overflow_y_scroll())
-                    .child(help(t,"可选工具放在 XPin.exe 旁的 tools 目录或加入 PATH。只需安装所测平台的工具。"))
-                    .child(row().gap(px(6.)).child(btn(t,Act::Scan,"refresh","重新查找",Primary,cx))
+                    .child(help(t,"鸿蒙请打开 USB 调试并允许连接。iPhone 请解锁并信任电脑，性能采集另需开发者模式和映像。"))
+                    .child(row().gap(px(6.))
+                        .child(btn(t, Act::Scan, "refresh", if h.scanning == 0 { "重新查找" } else { "查找中…" }, Primary, cx))
+                        .child(btn(t,action(Cmd::OpenTools),"folder","工具目录",Neutral,cx))
                         .child(btn(t,action(Cmd::OpenFolder),"folder","记录目录",Neutral,cx)));
                 ("连接诊断", b)
             }

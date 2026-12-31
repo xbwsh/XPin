@@ -16,17 +16,70 @@ namespace XPin
     public static partial class Tools
     {
         public static string ToolDirectory;
+        // A sampling tick can issue several shell commands. Search SDK
+        // directories once per scan, then reuse the same HDC client.
+        static volatile string scannedHdc;
+
+        internal static bool Absolute(string path)
+        {
+            return !String.IsNullOrWhiteSpace(path) && Regex.IsMatch(path, @"^(?:[a-zA-Z]:[\\/]|\\\\)") &&
+                path.IndexOfAny(Path.GetInvalidPathChars()) < 0;
+        }
+
+        static IEnumerable<string> HdcFolders(string root)
+        {
+            root = (root ?? "").Trim().Trim('"');
+            if (!Absolute(root)) yield break;
+            if (root.EndsWith(@"\hdc.exe", StringComparison.OrdinalIgnoreCase) ||
+                root.EndsWith("/hdc.exe", StringComparison.OrdinalIgnoreCase))
+                root = Path.GetDirectoryName(root);
+            yield return root;
+            foreach (string suffix in new[] { "hdc", "toolchains", @"openharmony\toolchains",
+                @"harmonyos\toolchains", @"default\openharmony\toolchains", @"default\harmonyos\toolchains",
+                @"sdk\default\openharmony\toolchains", @"sdk\default\harmonyos\toolchains",
+                @"command-line-tools\sdk\default\openharmony\toolchains" })
+                yield return Path.Combine(root, suffix);
+        }
+
+        // OpenHarmony's SDK manager may put each API level in a separate
+        // directory. Probe only known SDK roots and numeric version folders.
+        static IEnumerable<string> SdkFolders(string root)
+        {
+            foreach (string dir in HdcFolders(root)) yield return dir;
+            if (!Absolute(root) || !Directory.Exists(root)) yield break;
+            string[] folders;
+            try { folders = Directory.GetDirectories(root); }
+            catch (IOException) { yield break; }
+            catch (UnauthorizedAccessException) { yield break; }
+            foreach (var folder in folders.Where(d => Regex.IsMatch(Path.GetFileName(d), @"^\d+(\.\d+)*$"))
+                .OrderByDescending(d => d.Length).ThenByDescending(d => d))
+            {
+                yield return Path.Combine(folder, "toolchains");
+                yield return Path.Combine(folder, @"openharmony\toolchains");
+                yield return Path.Combine(folder, @"harmonyos\toolchains");
+            }
+        }
 
         private static IEnumerable<string> SearchDirectories(string tool)
         {
             string custom = ToolDirectory;
             string app = AppDomain.CurrentDomain.BaseDirectory;
-            foreach (string folder in new[] { custom, Path.Combine(app, "tools"), app })
+            foreach (string entry in new[] { custom, Path.Combine(app, "tools"), app })
             {
-                if (String.IsNullOrWhiteSpace(folder)) continue;
+                string folder = (entry ?? "").Trim().Trim('"');
+                if (!Absolute(folder)) continue;
+                if (tool == "hdc")
+                {
+                    foreach (string dir in HdcFolders(folder)) yield return dir;
+                    continue;
+                }
                 yield return folder;
                 if (tool == "adb") yield return Path.Combine(folder, "platform-tools");
-                if (tool == "hdc") yield return Path.Combine(folder, "toolchains");
+                if (tool == "idevice_id" || tool == "ideviceinfo")
+                {
+                    yield return Path.Combine(folder, "libimobiledevice");
+                    yield return Path.Combine(folder, @"libimobiledevice\bin");
+                }
             }
             foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
                 yield return dir;
@@ -39,17 +92,20 @@ namespace XPin
             }
             if (tool == "hdc")
             {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
                 foreach (string root in new[] { Environment.GetEnvironmentVariable("HDC_SDK_PATH"),
                     Environment.GetEnvironmentVariable("DEVECO_SDK_HOME"),
                     Environment.GetEnvironmentVariable("OHOS_SDK_HOME"),
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Huawei\DevEco Studio\sdk") })
-                {
-                    if (String.IsNullOrEmpty(root)) continue;
-                    yield return root;
-                    yield return Path.Combine(root, "toolchains");
-                    yield return Path.Combine(root, @"openharmony\toolchains");
-                    yield return Path.Combine(root, @"default\openharmony\toolchains");
-                }
+                    Environment.GetEnvironmentVariable("HARMONYOS_SDK_HOME"),
+                    Environment.GetEnvironmentVariable("DEVECO_STUDIO_HOME"),
+                    Path.Combine(programs, @"Huawei\DevEco Studio\sdk"),
+                    Path.Combine(programs, @"Huawei\DevEco Studio\tools"),
+                    Path.Combine(local, @"Huawei\Sdk"), Path.Combine(local, @"OpenHarmony\Sdk"),
+                    Path.Combine(local, @"Programs\Huawei\DevEco Studio\sdk") })
+                    foreach (string dir in SdkFolders(root)) yield return dir;
+                // Prefer an installed DevEco client for vendor-specific devices.
+                yield return Path.Combine(app, @"tools\openharmony");
             }
         }
 
@@ -57,15 +113,36 @@ namespace XPin
         {
             if (tool != "adb" && tool != "hdc" && tool != "idevice_id" && tool != "ideviceinfo")
                 throw new ArgumentException("不支持的设备工具。");
-            foreach (string candidate in SearchDirectories(tool))
+            if (tool == "hdc")
+            {
+                string hdc = (Environment.GetEnvironmentVariable("XPIN_HDC") ?? "").Trim().Trim('"');
+                if (hdc.Length != 0)
+                {
+                    if (Absolute(hdc) && hdc.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(hdc))
+                        return hdc;
+                    throw new FileNotFoundException("请检查 XPIN_HDC，它必须指向 hdc.exe 的绝对路径。");
+                }
+                string cached = scannedHdc;
+                if (cached != null && File.Exists(cached)) return cached;
+            }
+            foreach (string candidate in SearchDirectories(tool).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 string dir = candidate.Trim().Trim('"');
                 // Ignore relative PATH entries. Never search the user's current directory.
-                if (!Regex.IsMatch(dir, @"^(?:[a-zA-Z]:[\\/]|\\\\)") ||
-                    dir.IndexOfAny(Path.GetInvalidPathChars()) >= 0) continue;
+                if (!Absolute(dir)) continue;
                 string file = Path.Combine(dir, tool + ".exe");
-                if (File.Exists(file)) return file;
+                if (!File.Exists(file)) continue;
+                if (tool == "hdc")
+                {
+                    if (dir.Equals(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"tools\openharmony"),
+                        StringComparison.OrdinalIgnoreCase) && !File.Exists(Path.Combine(dir, "libusb_shared.dll")))
+                        throw new FileNotFoundException("请从完整便携包中恢复 tools\\openharmony\\libusb_shared.dll。");
+                    scannedHdc = file;
+                }
+                return file;
             }
+            if (tool == "hdc") throw new FileNotFoundException(
+                "未找到 hdc.exe。请使用完整便携包，或将 DevEco SDK 的 toolchains 目录放入 tools。");
             throw new FileNotFoundException("未找到 " + tool + ".exe，请检查工具目录或 PATH。");
         }
 
@@ -148,6 +225,9 @@ namespace XPin
                             String.IsNullOrWhiteSpace(output)) return error;
                         return output;
                     }
+                    if (tool.Equals("hdc.exe", StringComparison.OrdinalIgnoreCase) &&
+                        (child.ExitCode == unchecked((int)0xc0000135) || child.ExitCode == unchecked((int)0xc000007b)))
+                        throw new IOException("HDC 依赖缺失或架构错误。请保留同版本的 hdc.exe 和 libusb_shared.dll。");
                     if (input != null) throw new IOException("配对失败，请检查配对地址和配对码。");
                     if (error.Length == 0) error = output.Trim();
                     if (error.Length > 240) error = error.Substring(0, 240);

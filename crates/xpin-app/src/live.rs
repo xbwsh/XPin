@@ -25,6 +25,7 @@ pub enum DeviceAct {
     Camera(bool),
     EndCamera,
     OpenFolder,
+    OpenTools,
 }
 
 impl XPin {
@@ -243,6 +244,12 @@ impl XPin {
                 }
                 return Ok(());
             }
+            DeviceAct::OpenTools => {
+                let path = std::env::current_exe()?.with_file_name("tools");
+                std::fs::create_dir_all(&path)?;
+                cx.reveal_path(&path);
+                return Ok(());
+            }
         }
         self.clear_query(window, cx);
         self.hardware.close_menu();
@@ -268,8 +275,10 @@ impl XPin {
             }
             Act::Device(a) => self.act_on_device(a, window, cx)?,
             Act::Scan | Act::Connect(_) => {
-                self.overlay = None;
-                self.hardware.close_menu();
+                if !matches!(self.overlay, Some(Overlay::Diagnostics)) {
+                    self.overlay = None;
+                    self.hardware.close_menu();
+                }
                 if let Err(e) = self.hardware.scan() {
                     self.hardware.error = e.to_string();
                     return Err(e);

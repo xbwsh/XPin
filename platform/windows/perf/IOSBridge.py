@@ -257,16 +257,125 @@ async def stream(phone, provider, bundle):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def run(action, serial, transport, bundle=None):
-    from importlib.metadata import version
-    if version("pymobiledevice3") != "11.85.0":
-        raise ValueError("请安装 pymobiledevice3==11.85.0，详见 IOS.md")
+def canonical_udid(value):
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch(r"[a-fA-F0-9]{40}", value):
+        return value.lower()
+    match = re.fullmatch(r"([a-fA-F0-9]{8})-?([a-fA-F0-9]{16})", value)
+    return "-".join(match.groups()).upper() if match else None
+
+
+def device_routes(devices):
+    routes = {"Usb": [], "Network": []}
+    for device in devices:
+        transport = {"USB": "Usb", "Network": "Network"}.get(device.connection_type)
+        serial = canonical_udid(device.serial)
+        if transport and serial and serial not in routes[transport]:
+            routes[transport].append(serial)
+    return routes
+
+
+def charge_values(fields):
+    if not isinstance(fields, dict):
+        raise ValueError("iOS 未提供电池状态，请解锁并检查信任。")
+    level = fields.get("BatteryCurrentCapacity", fields.get("CurrentCapacity"))
+    result = {}
+    if type(level) is int and 0 <= level <= 100:
+        result["Battery"] = level
+    for key, value in (("External", fields.get("ExternalConnected")),
+                       ("Charging", fields.get("BatteryIsCharging", fields.get("IsBatteryCharging")))):
+        if type(value) in (int, bool) and value in (0, 1):
+            result[key] = bool(value)
+    return result
+
+
+async def charge(phone):
+    emit(Ready=True)
+    while (await asyncio.to_thread(sys.stdin.readline)).strip().lstrip("\ufeff") == "read":
+        fields = await asyncio.wait_for(phone.get_value(domain="com.apple.mobile.battery"), 3)
+        emit(**charge_values(fields))
+
+
+def check_dependencies():
+    # Exercise Windows' native libraries and the actual DVT import paths at
+    # packaging time. No device connection, pairing or tunnel is created.
+    from pymobiledevice3.usbmux import list_devices
     from pymobiledevice3.lockdown import create_using_usbmux
     from pymobiledevice3.services.installation_proxy import InstallationProxyService
+    from pymobiledevice3.services.diagnostics import DiagnosticsService
+    from pymobiledevice3.services.mobile_image_mounter import MobileImageMounterService
+    from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+    from pymobiledevice3.services.dvt.instruments.core_profile_session_tap import CoreProfileSessionTap
+    from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
+    from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
+    from pymobiledevice3.services.dvt.instruments.sysmontap import Sysmontap
+    from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel, TunnelProvider
+    from pymobiledevice3.remote.tunnel_service import CoreDeviceTunnelProxy
+    emit(Ready=True)
 
-    async with await create_using_usbmux(serial=serial, connection_type=transport, autopair=False) as phone:
-        if not phone.paired or phone.udid != serial:
-            raise ValueError("iOS 设备身份不符或尚未信任电脑")
+
+async def performance_note(phone):
+    """Read-only preflight. Restricted or slow services must not hide a charging device."""
+    try:
+        major, minor = map(int, phone.product_version.split(".")[:2])
+        if major < 16 or (major == 17 and minor < 4):
+            return "性能采集支持 iOS 16.x 或 17.4 及以上，仍可使用充电测试。"
+        if not await phone.get_developer_mode_status():
+            return "性能采集需在「设置 → 隐私与安全性」中打开开发者模式。"
+        from pymobiledevice3.services.mobile_image_mounter import MobileImageMounterService
+        async with MobileImageMounterService(phone) as mounter:
+            if not await mounter.is_image_mounted("Developer" if major == 16 else "Personalized"):
+                return "尚未挂载开发者映像。请按 IOS.md 准备后再开始性能采集。"
+    except Exception:
+        # Some systems allow Instruments but deny image queries.
+        return None
+    return None
+
+
+async def run(action, serial=None, transport=None, bundle=None):
+    from importlib.metadata import version, PackageNotFoundError
+    try:
+        if version("pymobiledevice3") != "11.85.0":
+            raise ImportError("需要 pymobiledevice3==11.85.0")
+    except PackageNotFoundError:
+        raise ImportError("缺少 pymobiledevice3==11.85.0") from None
+    if action == "--check":
+        check_dependencies()
+        return
+    if action == "devices":
+        from pymobiledevice3.usbmux import list_devices
+        devices = await asyncio.wait_for(list_devices(), 5)
+        emit(**device_routes(devices))
+        return
+    if canonical_udid(serial) is None or transport not in ("USB", "Network"):
+        raise ValueError("无效的 iOS 设备标识或连接方式。")
+    # pymobiledevice3 compares the mux serial case-sensitively. Keep its
+    # spelling for the actual transport and compare normalized identities.
+    from pymobiledevice3.usbmux import list_devices
+    from pymobiledevice3.lockdown import create_using_usbmux
+    selected = next((d for d in await list_devices() if d.connection_type == transport
+                     and canonical_udid(d.serial) == canonical_udid(serial)), None)
+    if selected is None:
+        raise ValueError("所选的 iOS 连接已断开，请重新查找。")
+
+    async with await create_using_usbmux(serial=selected.serial, connection_type=transport, autopair=False) as phone:
+        if not phone.paired:
+            raise ValueError("请解锁设备，在「Apple 设备」或 iTunes 中确认信任这台电脑，再重新查找。")
+        if canonical_udid(phone.udid) != canonical_udid(serial):
+            raise ValueError("iOS 设备身份发生变化，请重新查找。")
+        if action in ("info", "status"):
+            name = phone.all_values.get("DeviceName") or await phone.get_value(key="DeviceName")
+            note = None
+            if action == "status":
+                with contextlib.suppress(TimeoutError):
+                    note = await asyncio.wait_for(performance_note(phone), 2)
+            emit(Name=name if isinstance(name, str) and name.strip() else "iPhone / iPad", Note=note)
+            return
+        if action == "charge":
+            await charge(phone)
+            return
+        from pymobiledevice3.services.installation_proxy import InstallationProxyService
         async with InstallationProxyService(phone) as proxy:
             apps = await proxy.get_apps(bundle_identifiers=[bundle] if bundle else None)
         if action == "apps":
@@ -287,7 +396,7 @@ async def run(action, serial, transport, bundle=None):
             return TunnelProvider(await CoreDeviceTunnelProxy.create(phone))
 
         async with UserspaceRsdTunnel(provider_factory=selected_device) as rsd:
-            if rsd.udid != serial:
+            if canonical_udid(rsd.udid) != canonical_udid(serial):
                 raise ValueError("iOS 开发者通道的设备身份不符")
             await stream(phone, rsd, bundle)
 
@@ -347,9 +456,15 @@ elif __name__ == "__main__":
     START = time.monotonic()
     try:
         asyncio.run(main())
-    except (ImportError, ModuleNotFoundError) as exc:
-        emit(Error="缺少 iOS 采集依赖，请参阅 IOS.md  ·  " + str(exc)[:160])
+    except ImportError as exc:
+        emit(Missing=True, Error="请完整解压 tools\\ios 或按 IOS.md 准备环境。 " + str(exc)[:120])
     except ValueError as exc:
         emit(Error=str(exc)[:200])
     except Exception as exc:
-        emit(Error="iPhone 采集失败，请检查信任、开发者模式和开发者映像（IOS.md） · " + type(exc).__name__)
+        if sys.argv[1] == "devices":
+            note = "无法连接 Apple 移动设备服务。请安装或启动「Apple 设备」或 iTunes，检查 USB 驱动。"
+        elif sys.argv[1] in ("info", "status", "charge", "apps"):
+            note = "请检查 iPhone 连接，解锁并确认信任电脑。"
+        else:
+            note = "请检查信任、开发者模式和开发者映像（IOS.md）。"
+        emit(Error=note + " · " + type(exc).__name__)

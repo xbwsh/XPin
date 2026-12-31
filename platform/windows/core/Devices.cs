@@ -12,6 +12,7 @@ namespace XPin
     {
         public string Platform, Id, Name, Serial;
         internal string Transport;
+        internal bool AppleBridge;
         public string Layer { get; set; }
         public bool Wireless;
 
@@ -20,6 +21,13 @@ namespace XPin
             return Name + "  ·  " + Platform + "  ·  " + (Wireless ? "Wi-Fi" : "USB") +
                 (Id == Name ? "" : "  ·  " + Id);
         }
+    }
+
+    internal sealed class ScanStatus
+    {
+        internal bool Adb, Hdc, Apple;
+        internal string AppleProvider = "";
+        internal readonly List<string> Failed = new List<string>();
     }
 
     public static partial class Tools
@@ -88,13 +96,19 @@ namespace XPin
                 }
                 else
                 {
+                    // Windows HDC can list idle serial ports even with no phones.
+                    if (parts[1].Equals("UART", StringComparison.OrdinalIgnoreCase))
+                    {
+                        recognized = true;
+                        continue;
+                    }
                     if (!Regex.IsMatch(parts[1], @"(?i)^(USB|TCP|TCP/IP|WI-?FI)$")) continue;
                     wireless = !String.Equals(parts[1], "USB", StringComparison.OrdinalIgnoreCase);
                 }
                 recognized = true;
                 if (state != (android ? "device" : "connected"))
                 {
-                    notices.Add(platform + " " + id + (state.StartsWith("unauthor") ?
+                    notices.Add(platform + " " + id + (state.StartsWith("unauthor") || state == "unauthed" ?
                         " 请解锁手机并允许调试。" : " 离线或不可用。"));
                     continue;
                 }
@@ -119,7 +133,7 @@ namespace XPin
             }
         }
 
-        private static void Describe(Device device, CancellationToken token)
+        private static void Describe(Device device, CancellationToken token, List<string> notices = null)
         {
             string response;
             switch (device.Platform)
@@ -131,6 +145,11 @@ namespace XPin
                     response = VerifiedRead(device, "param get const.product.name; param get const.product.model", token, 3500);
                     break;
                 default:
+                    if (device.AppleBridge)
+                    {
+                        response = AppleName(device, token, notices);
+                        break;
+                    }
                     string[] args = device.Wireless ? new[] { "-n", "-u", device.Id, "-k", "DeviceName" } :
                         new[] { "-u", device.Id, "-k", "DeviceName" };
                     response = Run("ideviceinfo", args, token, 3500);
@@ -144,40 +163,46 @@ namespace XPin
 
         public static List<Device> Discover(bool includeIOS, List<string> notices, CancellationToken token)
         {
+            return Discover(includeIOS, notices, token, new ScanStatus());
+        }
+
+        internal static List<Device> Discover(bool includeIOS, List<string> notices, CancellationToken token,
+            ScanStatus status)
+        {
             var candidates = new List<Device>();
             var result = new List<Device>();
-            try { candidates.AddRange(Targets("Android", Run("adb", new[] { "devices", "-l" }, token), notices)); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception e) { notices.Add(e.Message); }
-            try { candidates.AddRange(Targets("Harmony", Run("hdc", new[] { "list", "targets", "-v" }, token), notices)); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception e) { notices.Add(e.Message); }
-            if (includeIOS)
-            {
-                foreach (bool wireless in new[] { false, true })
-                {
-                    try
-                    {
-                        string ids = Run("idevice_id", new[] { wireless ? "-n" : "-l" }, token);
-                        candidates.AddRange(AppleTargets(wireless, ids));
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (FileNotFoundException e) { notices.Add(e.Message); break; }
-                    catch (Exception e) { notices.Add(e.Message); }
-                }
-            }
+            scannedHdc = null;
+            status.Adb = Probe("Android", status, notices, () =>
+                candidates.AddRange(Targets("Android", Run("adb", new[] { "devices", "-l" }, token), notices)));
+            status.Hdc = Probe("HarmonyOS", status, notices, () =>
+                candidates.AddRange(Targets("Harmony", Run("hdc", new[] { "list", "targets", "-v" }, token), notices)));
+            if (includeIOS) status.Apple = Probe("iOS", status, notices, () =>
+                candidates.AddRange(AppleDevices(status, notices, token)));
             foreach (Device candidate in candidates)
             {
                 token.ThrowIfCancellationRequested();
                 try
                 {
-                    Describe(candidate, token);
+                    bool duplicate = candidate.AppleBridge && result.Any(d => d.AppleBridge && d.Serial == candidate.Serial);
+                    Describe(candidate, token, duplicate ? null : notices);
                     result.Add(candidate);
                 }
                 catch (OperationCanceledException) { throw; }
-                catch (Exception e) { notices.Add(candidate.Platform + " " + candidate.Id + " " + e.Message); }
+                catch (Exception e) { notices.Add(candidate.Platform + " · " + e.Message); }
             }
             return result;
+        }
+
+        static bool Probe(string platform, ScanStatus status, List<string> notices, Action query)
+        {
+            try { query(); return true; }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e)
+            {
+                if (!(e is FileNotFoundException)) status.Failed.Add(platform);
+                notices.Add(platform + " · " + e.Message);
+                return false;
+            }
         }
 
         private static string Endpoint(string raw)
@@ -256,6 +281,11 @@ namespace XPin
             var harmony = Targets("Harmony", "foo USB Offline\nfoo USB Connected\n192.168.1.7:1234 TCP/IP Connected hdc\n", notices);
             if (harmony.Count != 2 || !harmony[1].Wireless || Targets("Harmony", "[Empty]\n\thdc", notices).Count != 0)
                 throw new Exception("HDC 设备列表解析失败。");
+            const string uart = "COM1\t\tUART\tReady\tunknown...\thdc\n";
+            int before = notices.Count;
+            if (Targets("Harmony", uart, notices).Count != 0 ||
+                Targets("Harmony", uart + "ABC USB Connected phone hdc\n", notices).Single().Id != "ABC" ||
+                notices.Count != before) throw new Exception("HDC 串口过滤失败。");
             if (!AppleTargets(true, "diagnostic\n00008110-00012345067890AB\n").Single().Wireless)
                 throw new Exception("iOS 设备列表解析失败。");
             const string body = "\nXPIN_DATA_BEGIN\npayload";

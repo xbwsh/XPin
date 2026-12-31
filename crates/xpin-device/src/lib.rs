@@ -69,6 +69,10 @@ pub struct Discovery {
     pub adb: bool,
     pub hdc: bool,
     pub apple: bool,
+    #[serde(default)]
+    pub apple_provider: String,
+    #[serde(default)]
+    pub failed: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
