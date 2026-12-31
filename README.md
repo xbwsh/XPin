@@ -77,4 +77,4 @@ Windows 的 `-Test` 还会运行采集器自测、设备身份与无线切换测
 | `crates/xpin-device` | 启动与回收本地采集进程，通过标准输入输出收发事件 |
 | `platform/windows` | Windows 设备识别、采集与日志写入，含 Android 采样组件、iOS 桥接和仪器支持 |
 
-启动参数包括 `--charge`、`--multi`、`--records`、`--analysis`、`--dark`、`--light`、`--demo`、`--still`（冻结演示数据），也可直接传入一个 JSONL 路径。两个产品图标沿用 XPinPerfTest 和 XPinChargeTest 的原始资源，统一在 GPUI 中处理边距和圆角。
+使用 `XPin.exe --diagnostics` 可直接打开「连接诊断」。其他启动参数包括 `--charge`、`--multi`、`--records`、`--analysis`、`--dark`、`--light`、`--demo`、`--still`（冻结演示数据），也可直接传入一个 JSONL 路径。两个产品图标沿用 XPinPerfTest 和 XPinChargeTest 的原始资源，统一在 GPUI 中处理边距和圆角。

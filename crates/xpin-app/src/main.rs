@@ -164,7 +164,7 @@ impl XPin {
                 None
             },
             system_dark: false,
-            overlay: None,
+            overlay: has("--diagnostics").then_some(Overlay::Diagnostics),
             drag: None,
             focus,
             search,
@@ -812,9 +812,9 @@ fn main() {
                 titlebar: Some(TitlebarOptions {
                     title: Some(
                         if args.iter().any(|s| s == "--demo") || !cfg!(windows) {
-                            "XPin  ·  演示模式  0.2"
+                            concat!("XPin  ·  演示模式  ", env!("CARGO_PKG_VERSION"))
                         } else {
-                            "XPin  ·  0.2  dev"
+                            concat!("XPin  ·  ", env!("CARGO_PKG_VERSION"), "  dev")
                         }
                         .into(),
                     ),
