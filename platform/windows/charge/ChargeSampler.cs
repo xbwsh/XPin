@@ -37,16 +37,9 @@ namespace XPin
                 case "Harmony":
                     return Battery.Harmony(Tools.Shell(device, "hidumper -s BatteryService -a -i", token, timeout));
                 case "iOS":
-                    if (device.AppleBridge)
-                    {
-                        if (apple == null) apple = IOSPerf.OpenBattery(device);
-                        try { return apple.ReadBattery(token, timeout); }
-                        catch { apple.Dispose(); apple = null; throw; }
-                    }
-                    const string domain = "com.apple.mobile.battery";
-                    var args = device.Wireless ? new[] { "-n", "-u", device.Id, "-q", domain }
-                                               : new[] { "-u", device.Id, "-q", domain };
-                    return Battery.IOS(Tools.Run("ideviceinfo", args, token, timeout));
+                    if (apple == null) apple = IOSPerf.OpenBattery(device);
+                    try { return apple.ReadBattery(token, timeout); }
+                    catch { apple.Dispose(); apple = null; throw; }
                 default:
                     throw new ArgumentException("不支持此设备平台");
             }
@@ -159,11 +152,6 @@ namespace XPin
                     "Harmony capacity");
             for (int i = 0; i <= 7; i++)
                 Require(Battery.Harmony("batteryLevel: " + i).Level == null, "Harmony status enum");
-
-            var ios = Battery.IOS("BatteryCurrentCapacity: 87\nBatteryIsCharging: true\nExternalConnected: 1");
-            Require(ios.Level == 87 && ios.Charging == true && ios.External == true &&
-                    Battery.IOS("CurrentCapacity: 0\nIsBatteryCharging: NO").Charging == false &&
-                    Battery.IOS("BatteryCurrentCapacity: 101").Level == null, "iOS");
 
             var frame = new byte[64];
             frame[0] = 0x41;

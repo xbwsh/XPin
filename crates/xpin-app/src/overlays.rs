@@ -160,14 +160,14 @@ impl XPin {
                     .child(setting(t,"另存当前记录或选区",format!("{shortcut} + E")))
                     .child(setting(t,"撤销剪辑",format!("{shortcut} + Z")))
                     .child(rule(t.line)).child(help(t,concat!("XPin · GPUI   ",env!("CARGO_PKG_VERSION"))))
-                    .child(help(t,if self.demo {"演示模式只在内存中运行，退出前可导出记录。"}else{"实测数据自动保存至本机。剪辑仅影响当前视图，可按 Ctrl + E 另存结果。"})))
+                    .child(help(t,if self.demo {"演示模式只在内存中运行，退出前可导出记录。"}else{"实测数据自动保存至本机。剪辑仅影响当前视图，可将结果另存为新文件。"})))
             }
-            Overlay::Diagnostics | Overlay::AppleSetup=>("连接诊断",group()
+            Overlay::Diagnostics | Overlay::AppleSetup | Overlay::AppleImage(_)=>("连接诊断",group()
                 .child(row().gap(px(9.)).child(chip("模拟器运行中",t.green)).child(text(d.mode.title(),13.,t.text)))
                 .child(setting(t,"已连接的演示设备",format!("{} 台",d.connected())))
                 .child(setting(t,"模拟采集任务",format!("{} 个",d.live())))
                 .child(setting(t,"USB / Wi-Fi 调试服务","未接入"))
-                .child(setting(t,"本地记录","支持 Windows JSONL"))
+                .child(setting(t,"本地记录","支持 XPin JSONL"))
                 .child(rule(t.line)).child(help(t,"本原型不会搜索真实设备或连接手机。可以选择模拟设备，也可以打开已有记录查看曲线。"))
                 .child(row().mt(px(8.)).gap(px(8.)).child(btn(t,Act::View(Overlay::Manual),"phone","模拟设备",Neutral,cx))
                     .child(btn(t,Act::Import,"folder","导入本地记录",Primary,cx)))),

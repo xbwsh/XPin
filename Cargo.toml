@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/xpin-app", "crates/xpin-core", "crates/xpin-device"]
+members = ["crates/xpin-app", "crates/xpin-core", "crates/xpin-device", "crates/xpin-ios"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false

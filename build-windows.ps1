@@ -75,12 +75,13 @@ try {
     }
     if ($Test) {
         Invoke-XPinCargo @('test','--workspace')
+        Invoke-XPinCargo @('build','-p','xpin-ios')
         & .\platform\windows\tests\test.ps1 -Collector (Join-Path $env:CARGO_TARGET_DIR 'debug\XPin.Capture.exe')
     }
     if ($LocalTools) { Set-XPinProcessValue CARGO_TARGET_DIR "$cache\optimized" }
     Invoke-XPinCargo @('build','--release')
     [void][System.IO.Directory]::CreateDirectory($destination)
-    foreach ($file in @('XPin.exe','XPin.Capture.exe','IOSBridge.py','IOS.md')) {
+    foreach ($file in @('XPin.exe','XPin.Capture.exe','xpin-ios.exe','IOS.md')) {
         $src = Join-Path $env:CARGO_TARGET_DIR "release\$file"
         $out = Join-Path $destination $file
         if (-not (Test-Path -LiteralPath $out) -or
@@ -88,15 +89,16 @@ try {
             Copy-Item -LiteralPath $src -Destination $out
         }
     }
+    $native = Join-Path $destination 'xpin-ios.exe'
+    $check = (& $native check) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$check.Ready) { throw 'Native iOS helper failed its startup probe.' }
+    Copy-Item -LiteralPath '.\crates\xpin-ios\MIT-Jackson-Coxson.txt' -Destination $destination
     Copy-Item -LiteralPath '.\LICENSE','.\README.md' -Destination $destination
     $zip = Join-Path $destination 'XPin-Windows-x64.zip'
-    $bundle = @('XPin.exe','XPin.Capture.exe','IOSBridge.py','IOS.md','LICENSE','README.md') |
+    $bundle = @('XPin.exe','XPin.Capture.exe','xpin-ios.exe','IOS.md','LICENSE','README.md','MIT-Jackson-Coxson.txt') |
         ForEach-Object { Join-Path $destination $_ }
     if ($WithDeviceTools) {
-        $options = @('--output', $destination)
-        if ($Offline) { $options += '--offline' }
-        & python.exe -I -B .\platform\windows\prepare-device-tools.py @options @bundle
-        if ($LASTEXITCODE -ne 0) { throw 'Device tools packaging failed.' }
+        & .\platform\windows\prepare-device-tools.ps1 -OutputDirectory $destination -Files $bundle -Offline:$Offline
     } else {
         # A developer build must never replace the portable download.
         $zip = Join-Path $destination 'XPin-Windows-x64-dev.zip'

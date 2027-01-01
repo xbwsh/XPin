@@ -18,6 +18,7 @@ namespace XPin
         [DataContract]
         sealed class Reply
         {
+            [DataMember] public string Status { get; set; }
             [DataMember] public string Error { get; set; }
             [DataMember] public string Note { get; set; }
             [DataMember] public string[] Apps { get; set; }
@@ -45,7 +46,7 @@ namespace XPin
         IOSPerf(Device device, string target, string action)
         {
             if (action == "sample" && !Bundle(target)) throw new ArgumentException("请选择或填写有效的 iOS 应用标识。");
-            var start = new ProcessStartInfo(Tools.ApplePython(), Tools.AppleCommand(action, device, target)) {
+            var start = new ProcessStartInfo(Tools.AppleCollector(), Tools.AppleCommand(action, device, target)) {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -102,7 +103,7 @@ namespace XPin
         static Reply Decode(string line)
         {
             if (String.IsNullOrWhiteSpace(line) || line.Length > 1024 * 1024)
-                throw new IOException("iOS 采集进程没有返回有效数据，请检查 IOS.md 中的依赖。");
+                throw new IOException("iOS 采集进程没有返回有效数据，请检查 xpin-ios.exe 是否完整。");
             using (var buffer = new MemoryStream(Encoding.UTF8.GetBytes(line)))
             {
                 var reply = (Reply)new DataContractJsonSerializer(typeof(Reply)).ReadObject(buffer);
@@ -147,14 +148,21 @@ namespace XPin
             {
                 while (batch.Count < max && next.Wait(batch.Count == 0 ? 500 : 5, token))
                 {
-                    var point = Parse(Decode(next.GetAwaiter().GetResult()), last);
+                    var row = Decode(next.GetAwaiter().GetResult());
+                    next = process.StandardOutput.ReadLineAsync();
+                    if (!String.IsNullOrEmpty(row.Status))
+                    {
+                        Status = row.Status;
+                        idle.Restart();
+                        break;
+                    }
+                    var point = Parse(row, last);
                     last = point.DeviceSeconds.Value;
                     batch.Add(point);
                     idle.Restart();
                     Status = "等待 iOS 设备返回下一组数据…";
-                    next = process.StandardOutput.ReadLineAsync();
                 }
-                if (idle.Elapsed.TotalSeconds > (last < 0 ? 40 : 15))
+                if (idle.Elapsed.TotalSeconds > (last < 0 ? 40 : 32))
                     throw new TimeoutException("iOS 采集超时，请检查设备连接、开发者模式和映像。");
             }
             catch (OperationCanceledException) { throw; }

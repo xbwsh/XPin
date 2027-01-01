@@ -1,4 +1,4 @@
-//! Process boundary between GPUI and the Windows collectors. All pipe I/O runs
+//! Process boundary between GPUI and the desktop collectors. All pipe I/O runs
 //! outside the UI thread. Each operation and every sample carries a request ID.
 pub mod apple;
 
@@ -94,10 +94,14 @@ pub struct Bridge {
 
 impl Bridge {
     pub fn start() -> Result<Self> {
-        if !cfg!(windows) {
+        let name = if cfg!(windows) {
+            "XPin.Capture.exe"
+        } else if cfg!(target_os = "macos") {
+            "xpin-ios"
+        } else {
             bail!("当前系统尚未接入设备采集");
-        }
-        let exe = std::env::current_exe()?.with_file_name("XPin.Capture.exe");
+        };
+        let exe = std::env::current_exe()?.with_file_name(name);
         Self::spawn(Command::new(exe))
     }
 
@@ -113,7 +117,7 @@ impl Bridge {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .context("无法启动 XPin.Capture.exe，请完整解压 Windows 安装包")?;
+            .context("无法启动设备采集程序，请检查 XPin 是否完整")?;
         let mut input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
         let (tx, requests) = mpsc::sync_channel::<Vec<u8>>(32);

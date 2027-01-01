@@ -12,7 +12,6 @@ namespace XPin
     {
         public string Platform, Id, Name, Serial;
         internal string Transport;
-        internal bool AppleBridge;
         public string Layer { get; set; }
         public bool Wireless;
 
@@ -123,17 +122,7 @@ namespace XPin
             return result;
         }
 
-        private static IEnumerable<Device> AppleTargets(bool wireless, string output)
-        {
-            foreach (string line in output.Split('\n'))
-            {
-                string id = line.Trim();
-                if (Regex.IsMatch(id, @"(?i)^(?:[0-9a-f]{40}|[0-9a-f]{8}-[0-9a-f]{16})$"))
-                    yield return new Device { Platform = "iOS", Id = id, Serial = id, Name = "iPhone / iPad", Wireless = wireless };
-            }
-        }
-
-        private static void Describe(Device device, CancellationToken token, List<string> notices = null)
+        private static void Describe(Device device, CancellationToken token)
         {
             string response;
             switch (device.Platform)
@@ -145,14 +134,7 @@ namespace XPin
                     response = VerifiedRead(device, "param get const.product.name; param get const.product.model", token, 3500);
                     break;
                 default:
-                    if (device.AppleBridge)
-                    {
-                        response = AppleName(device, token, notices);
-                        break;
-                    }
-                    string[] args = device.Wireless ? new[] { "-n", "-u", device.Id, "-k", "DeviceName" } :
-                        new[] { "-u", device.Id, "-k", "DeviceName" };
-                    response = Run("ideviceinfo", args, token, 3500);
+                    response = AppleName(device, token);
                     break;
             }
             string name = response.Split('\n').Select(row => row.Trim()).FirstOrDefault(row =>
@@ -178,19 +160,21 @@ namespace XPin
                     Execute("adb", new[] { "devices", "-l" }, token, 10000, null, status), notices)));
             status.Hdc = Probe("HarmonyOS", status, notices, () =>
                 candidates.AddRange(Targets("Harmony", Run("hdc", new[] { "list", "targets", "-v" }, token), notices)));
-            if (includeIOS) status.Apple = Probe("iOS", status, notices, () =>
-                candidates.AddRange(AppleDevices(status, notices, token)));
             foreach (Device candidate in candidates)
             {
                 token.ThrowIfCancellationRequested();
                 try
                 {
-                    bool duplicate = candidate.AppleBridge && result.Any(d => d.AppleBridge && d.Serial == candidate.Serial);
-                    Describe(candidate, token, duplicate ? null : notices);
+                    Describe(candidate, token);
                     result.Add(candidate);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception e) { notices.Add(candidate.Platform + " · " + e.Message); }
+            }
+            if (includeIOS)
+            {
+                status.AppleProvider = "xpin-ios";
+                status.Apple = Probe("iOS", status, notices, () => result.AddRange(ScanApple(token, notices)));
             }
             return result;
         }
@@ -288,8 +272,8 @@ namespace XPin
             if (Targets("Harmony", uart, notices).Count != 0 ||
                 Targets("Harmony", uart + "ABC USB Connected phone hdc\n", notices).Single().Id != "ABC" ||
                 notices.Count != before) throw new Exception("HDC 串口过滤失败。");
-            if (!AppleTargets(true, "diagnostic\n00008110-00012345067890AB\n").Single().Wireless)
-                throw new Exception("iOS 设备列表解析失败。");
+            if (!AppleId("00008110-00012345067890AB") || AppleId("diagnostic") || AppleId("00008110-00012345067890AB\n"))
+                throw new Exception("iOS 设备标识校验失败。");
             const string body = "\nXPIN_DATA_BEGIN\npayload";
             if (Payload(android[0], "abc" + body) != "payload" || Payload(harmony[0], new string('A', 64) + body) != "payload")
                 throw new Exception("设备数据读取失败。");

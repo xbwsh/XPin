@@ -268,6 +268,45 @@ impl XPin {
         let state = self.apple.status;
         let action = self.apple.action(d);
         let connected = usb_ok(d);
+        if cfg!(target_os = "macos") {
+            let count = |wifi: bool| {
+                d.phones
+                    .iter()
+                    .filter(|p| p.platform == "iOS" && if wifi { p.wifi } else { p.usb })
+                    .count()
+            };
+            let hint=d.notices.iter().find_map(|s|s.strip_prefix("iOS · ")).unwrap_or("请解锁 iPhone 或 iPad 并在 Finder 中确认信任。无线连接还需开启通过 Wi-Fi 显示此设备。");
+            return group()
+                .child(setting(
+                    t,
+                    "iOS 原生采集",
+                    if h.scanning != 0 {
+                        "正在查找"
+                    } else if d.apple {
+                        "通道可用"
+                    } else {
+                        "通道不可用"
+                    },
+                ))
+                .child(setting(t, "USB", format!("已连接 {} 台", count(false))))
+                .child(setting(t, "Wi-Fi", format!("已连接 {} 台", count(true))))
+                .child(rule(t.line))
+                .child(help(t, hint.to_owned()))
+                .child(
+                    row()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(btn(
+                            t,
+                            Act::View(Overlay::Diagnostics),
+                            "",
+                            "连接诊断",
+                            Neutral,
+                            cx,
+                        ))
+                        .child(btn(t, Act::Scan, "refresh", "重新查找", Primary, cx)),
+                );
+        }
         let service = match state.service {
             Service::Unknown => "待确认",
             Service::Missing => "未安装",
@@ -292,8 +331,7 @@ impl XPin {
             ("未接入 USB 设备", t.muted)
         };
         let provider = match d.apple_provider.as_str() {
-            "pymobiledevice3" => "pymobiledevice3",
-            "libimobiledevice" => "libimobiledevice",
+            "xpin-ios" => "iOS 原生采集",
             _ => "iOS",
         };
         let mut body = group()

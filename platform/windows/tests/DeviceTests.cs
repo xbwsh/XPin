@@ -215,15 +215,15 @@ static class DeviceTests
             Scenario(log, "apple-network");
             var result = Tools.SwitchToWifi(apple, null, null, Token);
             var calls = File.ReadAllLines(log);
-            Check(MatchingWifi(result, apple) && calls.Contains("idevice_id -n") &&
-                calls.Contains("ideviceinfo -n -u " + udid + " -k DeviceName") &&
-                calls.All(c => c.StartsWith("idevice")), "iOS uses only an existing paired network route");
+            var expected = new[] { "xpin-ios --ipc wifi " + udid + " USB" };
+            Check(MatchingWifi(result, apple) && calls.SequenceEqual(expected),
+                "iOS uses only an existing paired network route");
             foreach (string unavailable in new[] { "no-apple-network", "wrong-apple" })
             {
                 Scenario(log, unavailable);
                 Reject<IOException>(() => Tools.SwitchToWifi(apple, null, null, Token), "iOS reject " + unavailable);
                 calls = File.ReadAllLines(log);
-                Check(calls.Contains("idevice_id -n") && calls.All(c => c.StartsWith("idevice_id ")),
+                Check(calls.SequenceEqual(expected),
                     "iOS requires the same paired device over Wi-Fi");
             }
         }
@@ -289,11 +289,12 @@ static class DeviceTests
             Environment.SetEnvironmentVariable("XPIN_HDC", null);
             Environment.SetEnvironmentVariable("XPIN_ADB", null);
             Tools.ToolDirectory = AppDomain.CurrentDomain.BaseDirectory;
-            foreach (string tool in new[] { "adb", "hdc", "idevice_id", "ideviceinfo" })
+            foreach (string tool in new[] { "adb", "hdc" })
             {
                 string expected = Path.Combine(Tools.ToolDirectory, tool + ".exe");
                 if (!File.Exists(expected) || Tools.Find(tool) != expected) throw new Exception("Mock missing: " + tool);
             }
+            Check(Tools.AppleCollector() == Path.Combine(Tools.ToolDirectory, "xpin-ios.exe"), "Bundled iOS collector");
             Tools.SelfTest();
             string hdc = Tools.Find("hdc");
             Environment.SetEnvironmentVariable("XPIN_HDC", @"relative\hdc.exe");

@@ -30,6 +30,7 @@ enum Overlay {
     Appearance,
     Diagnostics,
     AppleSetup,
+    AppleImage(usize),
     Manual,
     Wifi(usize),
     Apps(usize),
@@ -118,7 +119,7 @@ impl XPin {
     fn new(window: &mut Window, cx: &mut Context<Self>, args: Vec<String>) -> Self {
         let has = |flag: &str| args.iter().any(|s| s == flag);
         let index = usize::from(has("--charge"));
-        let demo = has("--demo") || !cfg!(windows);
+        let demo = has("--demo") || !cfg!(any(windows, target_os = "macos"));
         let make_desk = if demo { Desk::new } else { Desk::empty };
         let mut work = [make_desk(Mode::Perf), make_desk(Mode::Charge)];
         let d = &mut work[index];
@@ -815,7 +816,9 @@ fn main() {
                 window_min_size: Some(size(px(960.), px(600.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some(
-                        if args.iter().any(|s| s == "--demo") || !cfg!(windows) {
+                        if args.iter().any(|s| s == "--demo")
+                            || !cfg!(any(windows, target_os = "macos"))
+                        {
                             concat!("XPin  ·  演示模式  ", env!("CARGO_PKG_VERSION"))
                         } else {
                             concat!("XPin  ·  ", env!("CARGO_PKG_VERSION"), "  dev")

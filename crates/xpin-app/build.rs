@@ -97,7 +97,5 @@ fn build_collector(out: &std::path::Path) {
         profile.join("XPin.Capture.exe"),
     )
     .unwrap();
-    for file in ["IOSBridge.py", "IOS.md"] {
-        fs::copy(dir.join("perf").join(file), profile.join(file)).unwrap();
-    }
+    fs::copy(dir.join("perf/IOS.md"), profile.join("IOS.md")).unwrap();
 }

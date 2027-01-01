@@ -57,6 +57,10 @@ async fn render(out: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
         "small-live-ios-driver",
         "small-live-ios-ready",
         "small-live-ios-cancelled",
+        "small-live-iphone",
+        "small-live-iphone-image",
+        "small-live-iphone-busy",
+        "small-live-iphone-charge",
         "small-apps",
         "small-meter",
         "small-charge-ready",
@@ -261,12 +265,32 @@ fn prepare_live_case(app: &mut XPin, name: &str) {
         "key":"fixture","name":"Android 测试设备","platform":"Android","usb":true,"wifi":true
     }],"notices":if name == "small-connection" {vec!["HarmonyOS · 未找到 hdc.exe。请使用完整便携包，或将 DevEco SDK 的 toolchains 目录放入 tools。","iOS · 无法连接 Apple 移动设备服务。请检查 USB 驱动。"]} else {vec![]},"recorder":true,
         "adb":true,"adb_bundled":true,"hdc":name != "small-connection","apple":name != "small-connection",
-        "apple_provider":"pymobiledevice3","failed":["iOS"]}),
+        "apple_provider":"xpin-ios","failed":["iOS"]}),
             ),
             &mut app.work,
         )
         .unwrap();
     match name {
+        s if s.starts_with("small-live-iphone") => {
+            for desk in &mut app.work {
+                let phone = &mut desk.devices[0];
+                phone.platform = "iOS".into();
+                phone.os = "iOS".into();
+                phone.device = "iPhone 测试设备".into();
+            }
+            app.hardware.discovery.phones[0].platform = "iOS".into();
+            match s {
+                "small-live-iphone-image" => app.overlay = Some(Overlay::AppleImage(0)),
+                "small-live-iphone-busy" => {
+                    app.overlay = Some(Overlay::AppleImage(0));
+                    app.hardware.preparing = Some((7, "fixture".into()));
+                    app.hardware.menu_busy = true;
+                    app.dark = Some(true);
+                }
+                "small-live-iphone-charge" => app.index = 1,
+                _ => {}
+            }
+        }
         s if s.starts_with("small-live-ios-") => {
             use xpin_device::apple::{Action, Outcome, Service, Status};
             let disc = &mut app.hardware.discovery;

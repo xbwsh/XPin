@@ -24,6 +24,7 @@ pub enum DeviceAct {
     Recorder(usize),
     Camera(bool),
     EndCamera,
+    PrepareImage(usize),
     Apple(xpin_device::apple::Action, xpin_device::apple::Status),
     OpenFolder,
     OpenTools,
@@ -34,7 +35,9 @@ impl XPin {
         if let Err(e) = self.hardware.scan() {
             self.hardware.error = e.to_string();
         }
-        self.watch_apple(cx);
+        if cfg!(windows) {
+            self.watch_apple(cx);
+        }
         cx.spawn(async move |weak, cx| {
             loop {
                 cx.background_executor()
@@ -114,6 +117,7 @@ impl XPin {
             Overlay::Manual
             | Overlay::Diagnostics
             | Overlay::AppleSetup
+            | Overlay::AppleImage(_)
             | Overlay::Wifi(_)
             | Overlay::Reset(_)
             | Overlay::Thermal(_) => None,
@@ -157,6 +161,28 @@ impl XPin {
         let value = self.search.read(cx).text.trim().to_owned();
         let idx = self.index;
         match action {
+            DeviceAct::PrepareImage(i) => {
+                ensure!(
+                    matches!(self.overlay,Some(Overlay::AppleImage(at)) if at==i),
+                    "请先确认要准备映像的设备"
+                );
+                let s = self.work[idx].devices.get(i).context("请重新选择设备")?;
+                ensure!(
+                    s.connected && s.platform == "iOS",
+                    "请先连接 iPhone 或 iPad"
+                );
+                ensure!(
+                    !self.work.iter().flat_map(|w| &w.devices).any(|other| other
+                        .probe
+                        .as_ref()
+                        .zip(s.probe.as_ref())
+                        .is_some_and(|(a, b)| a.key == b.key)
+                        && (other.state.active() || other.pending())),
+                    "请先结束这台设备上的测试"
+                );
+                self.hardware.query(device_request(s, "prepare_ios")?)?;
+                return Ok(());
+            }
             DeviceAct::Apple(action, status) => {
                 self.setup_apple(action, status)?;
                 return Ok(());

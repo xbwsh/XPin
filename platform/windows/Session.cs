@@ -85,7 +85,7 @@ namespace XPin
             var origin = elapsed.Elapsed.TotalSeconds + offset;
             elapsed.Start();
             // Device-side buffering can reconnect for up to two minutes. iOS
-            // uses its own 40 s developer-service warm-up and 15 s idle timeout.
+            // uses a 40 s developer-service warm-up and bounded reconnection.
             var silence = Stopwatch.StartNew();
             int idleLimit = Phone.Platform == "iOS" ? 45 :
                 (Start.recorder && Phone.Platform == "Android" && PerfSampler.RecorderAvailable ? 135 : 30);

@@ -193,7 +193,9 @@ impl XPin {
                     )),
             )
             .child(space());
-        if let Source::Device(i) = src {
+        if let Source::Device(i) = src
+            && (!cfg!(target_os = "macos") || self.demo)
+        {
             header = header
                 .child(tool(
                     t,
@@ -382,10 +384,14 @@ impl XPin {
                     if archived {
                         format!("{} 条读数 · 未采集输入功率", stats.n)
                     } else {
-                        format!(
-                            "{} 条读数 · 绑定 POWER-Z 后可记录输入功率、电压和电流",
-                            stats.n
-                        )
+                        if cfg!(target_os = "macos") && !self.demo {
+                            format!("{} 条电量读数", stats.n)
+                        } else {
+                            format!(
+                                "{} 条读数 · 绑定 POWER-Z 后可记录输入功率、电压和电流",
+                                stats.n
+                            )
+                        }
                     }
                 } else {
                     format!("{} 条读数 · 拖动框选后可剪辑电量和功率曲线", stats.n)

@@ -18,6 +18,7 @@ pub struct Hardware {
     pub scanning: u64,
     pub error: String,
     pub menu_request: u64,
+    pub preparing: Option<(u64, String)>,
     pub menu_busy: bool,
     pub menu_message: String,
     pub choices: Vec<String>,
@@ -67,6 +68,8 @@ pub fn set_target(s: &mut Session, target: &str) -> Result<()> {
     ensure!(!s.state.active() && !s.pending(), "请先停止采集再切换应用");
     ensure!(
         !target.is_empty()
+            && (s.platform != "iOS"
+                || (target.as_bytes()[0].is_ascii_alphanumeric() && !target.contains('_')))
             && target.len() <= 255
             && target
                 .bytes()
@@ -119,7 +122,16 @@ impl Hardware {
     pub fn query(&mut self, r: Request) -> Result<()> {
         ensure!(!self.menu_busy, "请等待当前查询完成");
         let op = r.op;
+        let preparation = if op == "prepare_ios" {
+            ensure!(self.preparing.is_none(), "开发者映像正在准备中");
+            Some(r.key.clone())
+        } else {
+            None
+        };
         let id = self.send(r)?;
+        if let Some(key) = preparation {
+            self.preparing = Some((id, key));
+        }
         if op == "connect" {
             self.scanning = id;
         }
@@ -138,6 +150,13 @@ impl Hardware {
     pub fn control(&mut self, s: &mut Session, op: &'static str) -> Result<()> {
         ensure!(!s.pending(), "正在处理上一条采集指令");
         if matches!(op, "start" | "foreground") {
+            ensure!(
+                !self
+                    .preparing
+                    .as_ref()
+                    .is_some_and(|(_, key)| s.probe.as_ref().is_some_and(|p| &p.key == key)),
+                "请等待开发者映像准备完成"
+            );
             ensure!(s.connected, "设备未连接，请重新查找");
             ensure!(!s.state.active(), "本设备已在采集中");
         }
@@ -157,6 +176,7 @@ impl Hardware {
 
     pub fn offline(&mut self, work: &mut [Desk; 2], reason: String) {
         self.bridge = None;
+        self.preparing = None;
         self.close_menu();
         self.error = reason.clone();
         self.menu_message = reason;
@@ -241,6 +261,9 @@ impl Hardware {
     }
 
     pub fn apply(&mut self, e: Event, work: &mut [Desk; 2]) -> Result<Effect> {
+        if self.preparing.as_ref().is_some_and(|(id, _)| *id == e.id) {
+            self.preparing = None;
+        }
         let in_menu = e.id != 0 && self.menu_request == e.id;
         if in_menu {
             self.menu_busy = false;
@@ -295,6 +318,31 @@ impl Hardware {
                 }
             }
             return Ok(Effect::None);
+        }
+        if e.kind == "ios_ready" {
+            // An earlier scan may still report a missing image. Refresh only
+            // when no other run or wireless confirmation would be disturbed.
+            if self.bridge.is_some()
+                && self.confirmation.is_none()
+                && !self.menu_busy
+                && self
+                    .discovery
+                    .notices
+                    .iter()
+                    .any(|n| n.starts_with("iOS · "))
+                && !work
+                    .iter()
+                    .flat_map(|desk| &desk.devices)
+                    .any(|s| s.state.active() || s.pending())
+                && let Err(error) = self.scan()
+            {
+                self.error = error.to_string();
+            }
+            return Ok(if in_menu {
+                Effect::Close(e.message)
+            } else {
+                Effect::Notice(e.message)
+            });
         }
         if e.kind == "paired" {
             if in_menu {
@@ -502,10 +550,59 @@ mod tests {
 
     #[test]
     #[ignore = "run via platform/windows/tests/test.ps1 with isolated fixture tools"]
+    fn ios_diagnostics() {
+        let bin = PathBuf::from(std::env::var_os("XPIN_TEST_TOOLS").unwrap());
+        let collector = std::env::var_os("XPIN_TEST_COLLECTOR").unwrap();
+        for (case, hint, visible) in [
+            ("empty", "", false),
+            ("untrusted", "信任", false),
+            ("replaced", "身份", false),
+            ("offline", "Apple", false),
+            ("old", "17.4", true),
+            ("disabled", "开发者模式", true),
+            ("no-image", "开发者映像", true),
+        ] {
+            let mut cmd = Command::new(&collector);
+            cmd.env("XPIN_TOOLS", &bin)
+                .env("XPIN_TEST_APPLE", case)
+                .env_remove("XPIN_HDC")
+                .env_remove("XPIN_ADB")
+                .env("ADB_SERVER_SOCKET", "disabled-in-tests")
+                .env_remove("XPIN_MOCK_WIFI_RUN");
+            let mut hw = Hardware {
+                bridge: Some(Bridge::spawn(cmd).unwrap()),
+                ..Default::default()
+            };
+            let mut work = desks();
+            hw.scan().unwrap();
+            pump(&mut hw, &mut work, |h, _| h.scanning == 0);
+            let d = &hw.discovery;
+            assert!(d.hdc);
+            assert_eq!(d.apple, case != "offline", "{case}");
+            assert_eq!(d.failed.iter().any(|p| p == "iOS"), case == "offline");
+            assert_eq!(
+                d.phones.iter().any(|p| p.platform == "iOS"),
+                visible,
+                "{case}"
+            );
+            let notes: Vec<_> = d.notices.iter().filter(|s| s.starts_with("iOS")).collect();
+            if hint.is_empty() {
+                assert!(notes.is_empty());
+            } else {
+                assert!(notes.iter().any(|s| s.contains(hint)), "{case} {notes:?}");
+                if visible {
+                    assert_eq!(notes.len(), 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "run via platform/windows/tests/test.ps1 with isolated fixture tools"]
     fn capture_roundtrip() {
         let bin = PathBuf::from(std::env::var_os("XPIN_TEST_TOOLS").unwrap());
         let collector = std::env::var_os("XPIN_TEST_COLLECTOR").unwrap();
-        for tool in ["adb", "hdc", "ideviceinfo", "idevice_id"] {
+        for tool in ["adb", "hdc", "xpin-ios"] {
             assert!(bin.join(format!("{tool}.exe")).is_file());
         }
         let path = bin
@@ -531,7 +628,6 @@ mod tests {
             .env_remove("ADB_SERVER_SOCKET")
             .env_remove("XPIN_HDC")
             .env_remove("XPIN_ADB")
-            .env_remove("XPIN_IOS_PYTHON")
             .env_remove("XPIN_MOCK_WIFI_RUN")
             .env("ANDROID_ADB_SERVER_ADDRESS", "127.0.0.1")
             .env("ANDROID_ADB_SERVER_PORT", port.to_string());
@@ -543,6 +639,7 @@ mod tests {
         hw.scan().unwrap();
         pump(&mut hw, &mut work, |h, _| h.scanning == 0);
         assert_eq!(work[0].connected(), 3, "{:?}", hw.discovery.notices);
+        assert_eq!(hw.discovery.apple_provider, "xpin-ios");
         let apple = work[0].devices[2].probe.as_ref().unwrap();
         assert!(apple.usb && apple.wifi);
         // A verified manual connection should select Wi-Fi on both tabs
@@ -567,7 +664,24 @@ mod tests {
         pump(&mut hw, &mut work, |h, _| !h.menu_busy);
         assert_eq!(hw.choices, ["org.test.game"]);
         hw.close_menu();
-        for (desk, count) in [(0, 2), (1, 3)] {
+        hw.query(device_request(&work[0].devices[2], "wifi").unwrap())
+            .unwrap();
+        pump(&mut hw, &mut work, |h, _| !h.menu_busy);
+        assert!(work.iter().all(|w| w.devices[2].wireless));
+        hw.query(device_request(&work[0].devices[2], "apps").unwrap())
+            .unwrap();
+        pump(&mut hw, &mut work, |h, _| !h.menu_busy);
+        assert_eq!(hw.choices, ["com.example.game"]);
+        set_target(&mut work[0].devices[2], "com.example.game").unwrap();
+        hw.query(device_request(&work[0].devices[2], "prepare_ios").unwrap())
+            .unwrap();
+        pump(&mut hw, &mut work, |h, _| !h.menu_busy);
+        hw.query(device_request(&work[0].devices[2], "usb").unwrap())
+            .unwrap();
+        pump(&mut hw, &mut work, |h, _| !h.menu_busy);
+        assert!(work.iter().all(|w| !w.devices[2].wireless));
+        hw.close_menu();
+        for (desk, count) in [(0, 3), (1, 3)] {
             for s in &mut work[desk].devices[..count] {
                 hw.control(s, "start").unwrap();
                 assert!(hw.control(s, "start").is_err());
@@ -577,6 +691,7 @@ mod tests {
             w[0].devices[..2]
                 .iter()
                 .all(|s| s.line.totals.frames >= 100)
+                && w[0].devices[2].line.totals.frames >= 50
                 && w[1].devices.iter().all(|s| s.line.rows.len() >= 2)
         });
         for s in &work[0].devices[..2] {
@@ -585,7 +700,17 @@ mod tests {
             assert_eq!(stats.cpu.average(), Some(20.));
             assert_eq!(stats.power.average(), Some(4.));
         }
-        for s in &work[1].devices {
+        let ios = &work[0].devices[2].line;
+        assert_eq!(ios.totals.fps.average(), Some(50.));
+        assert_eq!(ios.totals.frames, 50);
+        assert_eq!(ios.totals.cpu.average(), Some(24.));
+        assert_eq!(ios.totals.power.average(), Some(3.8));
+        assert_eq!(ios.rows[0].temp, Some(31.));
+        for (i, sample) in work[1].devices[2].line.rows.iter().enumerate() {
+            assert_eq!(sample.battery, Some(61. + i as f64));
+            assert_eq!(sample.note, "充电中");
+        }
+        for s in &work[1].devices[..2] {
             assert_eq!(s.line.totals.last_level, Some(60.));
             assert!(s.line.totals.power.average().is_none());
         }
@@ -612,10 +737,10 @@ mod tests {
             hw.control(s, "stop").unwrap();
         }
         pump(&mut hw, &mut work, |_, w| {
-            w[0].records.len() == 2 && w[1].records.len() == 3
+            w[0].records.len() == 3 && w[1].records.len() == 3
         });
         let reopened = files::recent(&path.join("sessions"));
-        assert_eq!(reopened.len(), 5);
+        assert_eq!(reopened.len(), 6);
         assert!(
             reopened
                 .iter()

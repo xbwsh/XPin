@@ -395,17 +395,19 @@ impl XPin {
                         )
                         .flex_1(),
                     )
-                    .child(
-                        btn(
-                            t,
-                            Act::View(Overlay::Manual),
-                            "wifi",
-                            "手动连接",
-                            Neutral,
-                            cx,
+                    .when(!cfg!(target_os = "macos") || self.demo, |v| {
+                        v.child(
+                            btn(
+                                t,
+                                Act::View(Overlay::Manual),
+                                "wifi",
+                                "手动连接",
+                                Neutral,
+                                cx,
+                            )
+                            .flex_1(),
                         )
-                        .flex_1(),
-                    ),
+                    }),
             )
             .child(crate::scroll::scroll_view(
                 "devices-list",

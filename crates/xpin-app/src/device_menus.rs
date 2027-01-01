@@ -1,4 +1,4 @@
-//! Device controls for the Windows workspace. All labels and measurement rows
+//! Device controls for the live workspace. All labels and measurement rows
 //! are derived from discovery or capture responses.
 use crate::{
     Act, Overlay, XPin,
@@ -20,9 +20,15 @@ impl XPin {
         let h = &self.hardware;
         let scanning = h.scanning != 0;
         let detail = if scanning {
-            "正在检查 Android、鸿蒙和 iOS 调试通道…"
+            if cfg!(target_os = "macos") {
+                "正在查找 iPhone 和 iPad…"
+            } else {
+                "正在检查 Android、鸿蒙和 iOS 调试通道…"
+            }
         } else if !h.error.is_empty() {
             &h.error
+        } else if cfg!(target_os = "macos") {
+            h.discovery.notices.first().map(String::as_str).unwrap_or("用 USB 连接 iPhone 或 iPad，解锁并在 Finder 中确认信任。开启 Wi-Fi 同步后也可以无线连接。")
         } else if let Some(issue) = h.discovery.notices.iter().find(|note| {
             !(note.starts_with("Android · ") && !h.discovery.adb
                 || note.starts_with("HarmonyOS · ") && !h.discovery.hdc
@@ -66,14 +72,16 @@ impl XPin {
                         row()
                             .gap(px(10.))
                             .child(btn(t, Act::Scan, "refresh", "重新查找", Primary, cx))
-                            .child(btn(
-                                t,
-                                Act::View(Overlay::Manual),
-                                "wifi",
-                                "手动连接",
-                                Neutral,
-                                cx,
-                            )),
+                            .when(!cfg!(target_os = "macos"), |v| {
+                                v.child(btn(
+                                    t,
+                                    Act::View(Overlay::Manual),
+                                    "wifi",
+                                    "手动连接",
+                                    Neutral,
+                                    cx,
+                                ))
+                            }),
                     )
                     .child(
                         row()
@@ -102,6 +110,24 @@ impl XPin {
         let disc = &h.discovery;
         let (title, mut body) = match menu {
             Overlay::AppleSetup => ("iPhone 与 iPad 连接", self.apple_panel(cx)),
+            Overlay::AppleImage(i) => {
+                let s = d.devices.get(i)?;
+                let mut pane = group()
+                    .child(setting(t, "设备", s.device.clone()))
+                    .child(setting(t, "连接方式", s.link()))
+                    .child(rule(t.line));
+                if h.preparing.is_some() {
+                    pane = pane.child(help(
+                        t,
+                        "正在准备开发者映像，请保持连接。关闭此窗口后会继续。",
+                    ));
+                } else {
+                    pane=pane.child(help(t,"仅性能采集需要开发者映像。请先解锁设备，打开「设置 → 隐私与安全性 → 开发者模式」。"))
+                        .child(help(t,"会优先使用已挂载的映像。需要时会从 GitHub 下载映像，并向 Apple 发送设备标识等签发所需信息。"))
+                        .child(confirm(t,action(Cmd::PrepareImage(i)),"准备映像",false,cx));
+                }
+                ("开发者映像", pane)
+            }
             Overlay::Diagnostics => {
                 let channel = |name: &str, platform: &str, tool: &str, ok: bool| {
                     let count = disc
@@ -148,18 +174,22 @@ impl XPin {
                         13.,
                         t.muted,
                     )))
-                    .child(channel("Android", "Android", adb, disc.adb))
-                    .child(channel("HarmonyOS", "Harmony", "HDC", disc.hdc))
+                    .when(!cfg!(target_os = "macos"), |v| {
+                        v.child(channel("Android", "Android", adb, disc.adb))
+                            .child(channel("HarmonyOS", "Harmony", "HDC", disc.hdc))
+                    })
                     .child(self.apple_row(cx))
-                    .child(setting(
-                        t,
-                        "Android 设备缓存",
-                        if disc.recorder {
-                            "可选"
-                        } else {
-                            "直接采样"
-                        },
-                    ))
+                    .when(!cfg!(target_os = "macos"), |v| {
+                        v.child(setting(
+                            t,
+                            "Android 设备缓存",
+                            if disc.recorder {
+                                "可选"
+                            } else {
+                                "直接采样"
+                            },
+                        ))
+                    })
                     .child(rule(t.line));
                 let mut log = group();
                 if !h.error.is_empty() {
@@ -174,10 +204,10 @@ impl XPin {
                     }
                 }
                 b = b.child(log.max_h(px(115.)).id("tool-notices").overflow_y_scroll())
-                    .child(help(t,"鸿蒙请打开 USB 调试并允许连接。iPhone 请解锁并信任电脑，性能采集另需开发者模式和映像。"))
+                    .child(help(t,if cfg!(target_os="macos") {"请解锁设备并在 Finder 中确认信任。性能采集还需开发者模式和映像。"}else{"鸿蒙请打开 USB 调试并允许连接。iPhone 请解锁并信任电脑，性能采集另需开发者模式和映像。"}))
                     .child(row().gap(px(6.))
                         .child(btn(t, Act::Scan, "refresh", if h.scanning == 0 { "重新查找" } else { "查找中…" }, Primary, cx))
-                        .child(btn(t,action(Cmd::OpenTools),"folder","工具目录",Neutral,cx))
+                        .when(!cfg!(target_os="macos"),|v|v.child(btn(t,action(Cmd::OpenTools),"folder","工具目录",Neutral,cx)))
                         .child(btn(t,action(Cmd::OpenFolder),"folder","记录目录",Neutral,cx)));
                 ("连接诊断", b)
             }
@@ -237,7 +267,7 @@ impl XPin {
                     b = b.child(help(t,"请先连接 USB 数据线并允许调试。切换只影响 XPin 的后续采集，不会关闭手机的无线调试端口。"));
                     ("切换连接", "切到 USB")
                 } else {
-                    b = b.child(help(t,if s.platform=="iOS" {"请先使用 Apple 设备或 iTunes 为这台手机开启 Wi-Fi 同步。"}
+                    b = b.child(help(t,if s.platform=="iOS" && cfg!(target_os="macos") {"请先在 Finder 中启用通过 Wi-Fi 显示此设备。"}else if s.platform=="iOS" {"请先使用 Apple 设备或 iTunes 为这台手机开启 Wi-Fi 同步。"}
                         else {"保持 USB 连接，让手机和电脑处于同一局域网。优先使用已授权的无线连接，需要开启端口时会再次确认。"}));
                     ("转无线", "检查并连接")
                 };
@@ -443,7 +473,7 @@ impl XPin {
             Overlay::Thermal(_) => ("红外热像", self.camera_panel(cx)),
             _ => return None,
         };
-        if h.menu_busy {
+        if h.menu_busy && !matches!(menu, Overlay::AppleImage(_)) {
             body = body.child(help(t, "正在读取设备，请稍候…"));
         } else if !h.menu_message.is_empty() {
             body = body.child(

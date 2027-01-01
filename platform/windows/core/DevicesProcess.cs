@@ -77,11 +77,6 @@ namespace XPin
                 }
                 if (tool == "adb") yield return Path.Combine(folder, "platform-tools");
                 yield return folder;
-                if (tool == "idevice_id" || tool == "ideviceinfo")
-                {
-                    yield return Path.Combine(folder, "libimobiledevice");
-                    yield return Path.Combine(folder, @"libimobiledevice\bin");
-                }
             }
             foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
                 yield return dir;
@@ -130,7 +125,7 @@ namespace XPin
 
         internal static string Find(string tool)
         {
-            if (tool != "adb" && tool != "hdc" && tool != "idevice_id" && tool != "ideviceinfo")
+            if (tool != "adb" && tool != "hdc")
                 throw new ArgumentException("不支持的设备工具。");
             if (tool == "adb")
             {

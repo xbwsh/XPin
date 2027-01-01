@@ -61,16 +61,19 @@ impl XPin {
             .when(!archived && d.connected() > 1, |v| {
                 v.child(btn(t, Act::Board(true), "multi", "多机并排", Neutral, cx))
             })
-            .when(!archived || s.is_demo(), |v| {
-                v.child(btn(
-                    t,
-                    Act::View(Overlay::Thermal(src)),
-                    "camera",
-                    if narrow { "" } else { "热像" },
-                    Neutral,
-                    cx,
-                ))
-            })
+            .when(
+                (!archived && !cfg!(target_os = "macos")) || s.is_demo(),
+                |v| {
+                    v.child(btn(
+                        t,
+                        Act::View(Overlay::Thermal(src)),
+                        "camera",
+                        if narrow { "" } else { "热像" },
+                        Neutral,
+                        cx,
+                    ))
+                },
+            )
             .child(match src {
                 Source::Record(i) => btn(
                     t,
@@ -180,7 +183,7 @@ impl XPin {
             );
         let controls_h = if archived {
             82.
-        } else if s.platform == "Android" {
+        } else if s.platform == "Android" || (s.platform == "iOS" && !s.is_demo()) {
             130.
         } else {
             90.
@@ -451,6 +454,28 @@ impl XPin {
                         .h(px(26.)),
                     ),
                 );
+            } else if s.platform == "iOS" && !s.is_demo() {
+                let mut line = row()
+                    .h(px(28.))
+                    .gap(px(6.))
+                    .child(icon("phone", 14., t.muted))
+                    .child(text("CoreProfile · 应用呈现帧", 12., t.muted))
+                    .child(space());
+                if !active && !s.pending() {
+                    line = line.child(
+                        btn(
+                            t,
+                            Act::View(Overlay::AppleImage(i)),
+                            "info",
+                            if compact { "映像" } else { "开发者映像" },
+                            Plain,
+                            cx,
+                        )
+                        .px(px(4.))
+                        .h(px(26.)),
+                    );
+                }
+                body = body.child(rule(t.line)).child(line);
             } else if compact {
                 body = body.child(rule(t.line)).child(
                     row()
@@ -459,7 +484,7 @@ impl XPin {
                         .child(icon("phone", 14., t.muted))
                         .child(text(
                             if s.platform == "iOS" {
-                                "Core Animation · 应用帧率"
+                                "CoreProfile · 应用帧率"
                             } else {
                                 "HDC · 自动匹配图层"
                             },
@@ -728,7 +753,7 @@ impl XPin {
             Metric::Fps => {
                 if !s.is_demo() {
                     if s.platform == "iOS" {
-                        "应用呈现帧率 · Core Animation".into()
+                        "应用呈现帧率 · CoreProfile".into()
                     } else if s.platform == "Harmony" {
                         "应用呈现帧率 · RenderService".into()
                     } else {
@@ -738,7 +763,7 @@ impl XPin {
                     format!(
                         "应用呈现帧率 · {}",
                         if s.platform == "iOS" {
-                            "Core Animation"
+                            "CoreProfile"
                         } else if s.layer == 2 {
                             "BLAST"
                         } else {

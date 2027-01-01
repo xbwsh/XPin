@@ -1,0 +1,22 @@
+[package]
+name = "xpin-ios"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shared iOS device, charge and performance collector for XPin"
+
+[dependencies]
+anyhow.workspace = true
+idevice = { version = "=0.1.68", default-features = false, features = [
+    "ring", "usbmuxd", "tcp", "heartbeat", "installation_proxy", "diagnostics_relay",
+    "core_device_proxy", "tunnel_tcp_stack", "rsd", "mobile_image_mounter", "tss", "cryptexd",
+] }
+plist = "1.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+sha2 = "0.10"
+serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }
+xpin-core = { path = "../xpin-core" }
+tokio = { version = "1", features = ["macros", "rt", "net", "time", "io-util", "process", "fs", "sync", "signal"] }
+uuid = { version = "1", features = ["v4"] }

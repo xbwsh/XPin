@@ -120,17 +120,5 @@ namespace XPin
                 result.Charging = plugged > 0 && (status == 1 || status == 3);
             return result;
         }
-
-        public static Battery IOS(string text)
-        {
-            var fields = Fields(text);
-            var result = new Battery();
-            int? capacity = Integer(fields, fields.ContainsKey("BatteryCurrentCapacity")
-                ? "BatteryCurrentCapacity" : "CurrentCapacity");
-            if (capacity >= 0 && capacity <= 100) result.Level = capacity;
-            result.External = Flag(fields, "ExternalConnected");
-            result.Charging = Flag(fields, "BatteryIsCharging") ?? Flag(fields, "IsBatteryCharging");
-            return result;
-        }
     }
 }

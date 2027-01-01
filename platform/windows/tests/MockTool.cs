@@ -13,6 +13,7 @@ static class MockTool
     static int Main(string[] args)
     {
         string tool = Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location);
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         if (args.Length == 0) return 1;
         // Only DeviceTests opts in. The session fixtures use the original defaults below.
         Guid run;
@@ -37,11 +38,7 @@ static class MockTool
             if (args.SequenceEqual(new[] { "list", "targets", "-v" })) return Reply("harmony123 USB Connected hdc");
             if (args.SequenceEqual(new[] { "tconn", Address })) return Reply("Connect OK");
         }
-        if (tool == "idevice_id" && args.Length == 1 && (args[0] == "-l" || args[0] == "-n")) return Reply(UDID);
-        if (tool == "ideviceinfo" && (args.SequenceEqual(new[] { "-u", UDID, "-k", "DeviceName" }) ||
-            args.SequenceEqual(new[] { "-n", "-u", UDID, "-k", "DeviceName" }))) return Reply("ApplePhone");
-        if (tool == "ideviceinfo" && args.Contains(UDID) && args.Contains("com.apple.mobile.battery"))
-            return Reply("BatteryCurrentCapacity: 60\nBatteryIsCharging: true\nExternalConnected: true");
+        if (tool == "xpin-ios") return Apple(args, Environment.GetEnvironmentVariable("XPIN_TEST_APPLE"));
 
         bool android = tool == "adb";
         if ((android || tool == "hdc") && args.Length == 4 && args[0] == (android ? "-s" : "-t")
@@ -99,14 +96,7 @@ static class MockTool
         bool started = File.ReadAllLines(log).Contains(restart);
         File.AppendAllText(log, command + "\n");
 
-        if (tool == "idevice_id")
-        {
-            if (args.SequenceEqual(new[] { "-l" })) return Reply(UDID);
-            if (args.SequenceEqual(new[] { "-n" })) return Reply(scenario == "no-apple-network" ? "" :
-                scenario == "wrong-apple" ? "00008110-00012345067890CD" : UDID);
-        }
-        if (tool == "ideviceinfo" && args.SequenceEqual(new[] { "-n", "-u", UDID, "-k", "DeviceName" }))
-            return Reply("ApplePhone");
+        if (tool == "xpin-ios") return Apple(args, scenario);
         if (command == "adb version") return Reply("Android Debug Bridge version 1.0.41");
         if (command == "adb mdns services") return Reply("List of discovered mdns services");
         if (command == "adb devices -l")
@@ -149,6 +139,52 @@ static class MockTool
             if (payload.Contains("param get")) return Reply("Mate");
         }
         return 99;
+    }
+
+    // Only exists under .build/tests. No mock switch or executable override in production.
+    static int Apple(string[] args, string scenario)
+    {
+        if (args.Length < 2 || args[0] != "--ipc") return 2;
+        if (args[1] == "scan" && args.Length == 2)
+        {
+            if (scenario == "offline") return Reply("{\"Error\":\"Apple 服务不可用\"}");
+            string note = scenario == "disabled" ? "开发者模式" : scenario == "no-image" ? "开发者映像" :
+                scenario == "old" ? "17.4" : scenario == "untrusted" ? "请确认信任这台电脑" :
+                scenario == "replaced" ? "设备身份已变化" : "";
+            string phone = scenario == "empty" || scenario == "untrusted" || scenario == "replaced" ? "" :
+                "{\"Serial\":\"" + UDID + "\",\"Usb\":true,\"Wifi\":true,\"Name\":\"ApplePhone\"}";
+            string notice = note == "" ? "" : "\"iOS · " + note + "\"";
+            return Reply("{\"Phones\":[" + phone + "],\"Notices\":[" + notice + "]}");
+        }
+        if (args.Length < 4 || args[2] != UDID || (args[3] != "USB" && args[3] != "Network")) return 2;
+        if (scenario == "untrusted") return Reply("{\"Error\":\"请确认信任这台电脑\"}");
+        if (scenario == "replaced") return Reply("{\"Error\":\"设备身份已变化\"}");
+        switch (args[1])
+        {
+            case "info": return Reply("{\"Name\":\"ApplePhone\"}");
+            case "wifi":
+                if (args[3] != "USB" || args.Length != 4) return 2;
+                if (scenario == "no-apple-network") return Reply("{\"Error\":\"请启用 Wi-Fi 同步\"}");
+                string serial = scenario == "wrong-apple" ? "00008110-00012345067890CD" : UDID;
+                return Reply("{\"Name\":\"ApplePhone\",\"Serial\":\"" + serial + "\"}");
+            case "prepare": return Reply("{\"Ready\":true}");
+            case "apps": return Reply("{\"Apps\":[\"com.example.game\",\"--invalid\"]}");
+            case "charge":
+                Reply("{\"Ready\":true}");
+                int level = 60;
+                string line;
+                while ((line = Console.ReadLine()) != null && line.TrimStart('\ufeff') == "read")
+                    Reply("{\"Battery\":" + (++level) + ",\"Charging\":true,\"External\":true}");
+                return 0;
+            case "sample":
+                if (args.Length != 5 || args[4] != "com.example.game") return 2;
+                Reply("{\"Status\":\"正在恢复采集通道\"}");
+                Reply("{\"DeviceSeconds\":1,\"Cpu\":24,\"Fps\":50,\"Battery\":61,\"Temperature\":31,\"Power\":3.8,\"FrameMs\":[" +
+                      String.Join(",", Enumerable.Repeat("20", 50)) + "]}");
+                Console.ReadLine();
+                return 0;
+            default: return 2;
+        }
     }
 
     static int Reply(string message)

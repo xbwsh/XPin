@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace XPin
 {
@@ -15,6 +16,8 @@ namespace XPin
         readonly Dictionary<long, Session> sessions = new Dictionary<long, Session>();
         readonly Dictionary<string, string> meters = new Dictionary<string, string>();
         readonly ThermalStream camera;
+        Task preparation;
+        string preparationKey;
         WifiResult pending;
         string consent, consentKey;
         DateTime expires;
@@ -190,9 +193,27 @@ namespace XPin
                 case "pause": case "resume": case "stop": Control(r); return;
             }
             var phone = Route(r);
+            if (preparation != null && !preparation.IsCompleted &&
+                (r.key == preparationKey || r.op == "prepare_ios"))
+                throw new IOException("开发者映像正在准备中，请稍候。");
             switch (r.op)
             {
                 case "wifi": case "usb": ChangeRoute(r, phone); break;
+                case "prepare_ios":
+                    if (phone.Platform != "iOS" || sessions.Values.Any(s => s.Start.key == r.key))
+                        throw new IOException("请先结束这台 iOS 设备上的测试。");
+                    // Downloads must not delay stop/pause on any other device.
+                    preparationKey = r.key;
+                    preparation = Task.Run(() =>
+                    {
+                        try
+                        {
+                            Tools.PrepareApple(phone, shutdown);
+                            Program.Send(r, "ios_ready", null, "开发者映像已就绪，可以开始性能采集。");
+                        }
+                        catch (Exception ex) { Program.Send(r, "error", null, ex.GetBaseException().Message); }
+                    });
+                    break;
                 case "apps":
                     Program.Send(r, "apps", phone.Platform == "iOS"
                         ? IOSPerf.Targets(phone, true, shutdown) : PerfSampler.Packages(phone, shutdown));
@@ -216,6 +237,7 @@ namespace XPin
         public void Dispose()
         {
             foreach (var session in sessions.Values) session.Interrupt();
+            if (preparation != null) preparation.Wait(1500);
             camera.Stop();
             foreach (var session in sessions.Values)
             {

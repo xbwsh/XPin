@@ -1,4 +1,4 @@
-//! Read-only import of Windows journals and sidecars. Exports use a new file.
+//! Shared recording format and sidecars. Exports use a new file.
 use crate::{
     data::*,
     model::{Session, State},
@@ -18,7 +18,13 @@ use std::{
 pub fn sessions_dir() -> Option<PathBuf> {
     std::env::var_os("XPIN_DATA_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("XPin")))
+        .or_else(|| {
+            if cfg!(target_os = "macos") {
+                std::env::home_dir().map(|p| p.join("Library/Application Support/XPin"))
+            } else {
+                std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("XPin"))
+            }
+        })
         .map(|p| p.join("sessions"))
 }
 
@@ -58,7 +64,7 @@ pub fn load(path: &Path) -> Result<Session> {
     ensure!(
         path.extension()
             .is_some_and(|v| v.eq_ignore_ascii_case("jsonl")),
-        "请选择 XPin Windows 版的 .jsonl 记录"
+        "请选择 XPin 的 .jsonl 记录"
     );
     let file = fs::File::open(path).context("无法打开记录")?;
     let info = file.metadata()?;
